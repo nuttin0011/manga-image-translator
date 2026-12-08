@@ -1,0 +1,45 @@
+# Builds the pydensecrf wheel for Windows, so a local install needs no C++ Build Tools.
+# requirements.txt pulls pydensecrf from git and PyPI has no Windows wheel for
+# Python 3.12+, so pip would otherwise compile it on the user's machine.
+# Download the result with: gh run download <run-id> -D wheels
+name: build pydensecrf wheel (Windows)
+
+on:
+  push:
+    branches: [build-wheels]
+    paths: [.github/workflows/build-pydensecrf.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  # the branch requirements.txt uses (fix/python313-cython3), pinned to its commit
+  PYDENSECRF_REF: 3ca3d8f0cbd9701f4a765f97fbad43f9b2fe80a6
+
+jobs:
+  build:
+    runs-on: windows-latest
+    strategy:
+      matrix:
+        python: ["3.12"]
+    steps:
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python }}
+
+      - name: Build the wheel
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip wheel --no-deps -w dist "pydensecrf @ git+https://github.com/zyddnys/pydensecrf.git@$env:PYDENSECRF_REF"
+
+      - name: Import it the way manga-image-translator does
+        run: |
+          python -m pip install numpy (Get-ChildItem dist\*.whl).FullName
+          python -c "import numpy as np, pydensecrf.densecrf as dcrf; from pydensecrf.utils import unary_from_softmax; d = dcrf.DenseCRF2D(8, 8, 2); d.setUnaryEnergy(unary_from_softmax(np.full((2, 8, 8), 0.5, np.float32))); print('pydensecrf ok', np.array(d.inference(2)).shape)"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pydensecrf-win_amd64-py${{ matrix.python }}
+          path: dist/*.whl
+          if-no-files-found: error
