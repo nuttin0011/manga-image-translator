@@ -86,8 +86,9 @@ def test_job_config_puts_mask_filter_and_dictionaries_where_they_are_read(loader
     assert 'pre_dict_path' not in config
     assert 'gpt_config' not in config['translator']
     assert not {'mask_dilation_offset', 'kernel_size', 'filter_text'} & set(config['render'])
+    assert config['kernel_size'] == 5  # Pipeline.run turns it into --kernel-size
     backend = Config.model_validate({k: v for k, v in config.items() if k in Config.model_fields})
-    assert (backend.mask_dilation_offset, backend.kernel_size) == (30, 5)
+    assert backend.mask_dilation_offset == 30
     assert backend.re_filter_text.search('a (noise) here')
     assert not backend.re_filter_text.search('NOISE without brackets')
 
@@ -109,13 +110,30 @@ def test_pipeline_passes_the_dictionaries_to_the_backend(tmp_path):
     pipeline._execute_subprocess = lambda log, command: commands.append(command) or True
     pipeline._cleanup_memory = lambda log: None
     job = {'id': 'j1', 'source_path': str(tmp_path / 'in'), 'settings': {'processing_device': 'CPU'}}
-    config = {'pre_dict_path': 'dicts/pre.txt', 'post_dict_path': 'dicts/post.txt', 'translator': {}}
+    config = {'pre_dict_path': 'dicts/pre.txt', 'post_dict_path': 'dicts/post.txt', 'kernel_size': '5', 'translator': {}}
 
     assert pipeline.run(job, str(tmp_path / 'out'), config, lambda *args: None)
 
     command = commands[0]
     assert command[command.index('--pre-dict') + 1] == os.path.join(str(tmp_path), 'dicts/pre.txt')
     assert command[command.index('--post-dict') + 1] == os.path.join(str(tmp_path), 'dicts/post.txt')
+    # the backend reads the mask kernel size from the command line only, never from the config file
+    assert command[command.index('--kernel-size') + 1] == '5'
+
+
+@pytest.mark.parametrize('kernel_size', ['', 'abc', '0', '4', None])
+def test_pipeline_leaves_out_a_kernel_size_the_backend_cannot_use(tmp_path, kernel_size):
+    pipeline = Pipeline(SimpleNamespace(project_base_dir=str(tmp_path)), 'python', str(tmp_path / 'temp'))
+    commands, logs = [], []
+    pipeline._execute_subprocess = lambda log, command: commands.append(command) or True
+    pipeline._cleanup_memory = lambda log: None
+    job = {'id': 'j1', 'source_path': str(tmp_path / 'in'), 'settings': {}}
+
+    assert pipeline.run(job, str(tmp_path / 'out'), {'kernel_size': kernel_size, 'translator': {}},
+                        lambda *args: logs.append(args))
+
+    assert '--kernel-size' not in commands[0]
+    assert bool(kernel_size) == any('Kernel Size' in str(entry) for entry in logs)
 
 
 MODEL_DROPDOWNS = {'detector': Detector, 'ocr': Ocr, 'inpainter': Inpainter, 'upscaler': Upscaler,

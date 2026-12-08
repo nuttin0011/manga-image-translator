@@ -22,6 +22,20 @@ class Pipeline:
         self.process = None
         self._stopped_by_user = False
 
+    @staticmethod
+    def _kernel_size_arg(value, log_callback):
+        """The mask kernel size as a --kernel-size value (a positive odd number), or None to keep the default."""
+        if value in (None, ""):
+            return None
+        try:
+            size = int(str(value).strip())
+        except ValueError:
+            size = 0
+        if size < 1 or size % 2 == 0:
+            log_callback("WARNING", f"Mask Kernel Size must be a positive odd number, not '{value}'; using the default.")
+            return None
+        return str(size)
+
     def run(self, job, output_path, config_dict, log_callback, is_verbose=False, output_format='png'):
         """
         Runs a job using a provided configuration dictionary.
@@ -36,6 +50,7 @@ class Pipeline:
             font_path = config_dict.pop('font_path', None)
             pre_dict_path = config_dict.pop('pre_dict_path', None)
             post_dict_path = config_dict.pop('post_dict_path', None)
+            kernel_size = self._kernel_size_arg(config_dict.pop('kernel_size', None), log_callback)
 
             config_path = os.path.join(self.temp_dir, f"temp_config_job_{job['id']}.json")
             with open(config_path, 'w', encoding='utf-8') as f:
@@ -55,10 +70,13 @@ class Pipeline:
                 command.extend(["--pre-dict", os.path.join(self.app.project_base_dir, pre_dict_path)])
             if post_dict_path:
                 command.extend(["--post-dict", os.path.join(self.app.project_base_dir, post_dict_path)])
+            if kernel_size:
+                command.extend(["--kernel-size", kernel_size])
 
             if job['settings'].get('processing_device') == 'NVIDIA GPU':
                 command.append("--use-gpu")
             
+
             return self._execute_subprocess(log_callback, command)
         except Exception as e:
             log_callback("ERROR", f"Critical error preparing job: {e}")
