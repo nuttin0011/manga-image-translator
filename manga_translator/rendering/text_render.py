@@ -135,13 +135,19 @@ def CJK_Compatibility_Forms_translate(cdpt: str, direction: int):
             return cdpt, 0
     return cdpt, 0
 
-def compact_special_symbols(text: str) -> str:  
-    text = text.replace('...', '…')  
-    text = text.replace('..', '…')      
-    # Remove half-width and full-width spaces after each punctuation mark
-    pattern = r'([^\w\s])[ \u3000]+'  
-    text = re.sub(pattern, r'\1', text) 
-    return text
+# Chinese and Japanese: Han, kana, CJK punctuation and the full-width forms. They put no spaces between words.
+NO_SPACE_SCRIPT = '\u3000-\u303f\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uff00-\uffef'
+# A space after full-width punctuation, or after any punctuation that Chinese or Japanese text follows
+SPACE_AFTER_CJK_PUNCTUATION = re.compile(
+    r'((?=[^\w\s])[\u3000-\u303f\uff00-\uffef])[ \u3000]+'
+    rf'|([^\w\s])[ \u3000]+(?=[{NO_SPACE_SCRIPT}])')
+
+def compact_special_symbols(text: str) -> str:
+    text = text.replace('...', '…')
+    text = text.replace('..', '…')
+    # Drop the spaces after punctuation in Chinese and Japanese text only: English and other languages keep the
+    # space between words, so "mature, and" does not become "mature,and"
+    return SPACE_AFTER_CJK_PUNCTUATION.sub(lambda m: m.group(1) or m.group(2), text)
     
 def rotate_image(image, angle):
     if angle == 0:
@@ -1193,13 +1199,16 @@ def put_text_horizontal(font_size: int, text: str, width: int, height: int, alig
     text = compact_special_symbols(text)
     if not text :
         return
+    line_text_list, line_width_list = calc_horizontal(font_size, text, width, height, lang, hyphenate)
+    return draw_lines_horizontal(font_size, line_text_list, line_width_list, alignment, reversed_direction, fg, bg,
+                                 line_spacing)
+
+def draw_lines_horizontal(font_size: int, line_text_list: List[str], line_width_list: List[int], alignment: str,
+                          reversed_direction: bool, fg: Tuple[int, int, int], bg: Optional[Tuple[int, int, int]],
+                          line_spacing: Optional[float] = 0):
+    """Draw lines that are already wrapped, one under the other: an RGBA canvas cropped to the text."""
     bg_size = int(max(font_size * 0.07, 1)) if bg is not None else 0
     spacing_y = int(font_size * (line_spacing or 0.01))
-
-    # calc
-    # print(width)
-    line_text_list, line_width_list = calc_horizontal(font_size, text, width, height, lang, hyphenate)
-    # print(line_text_list, line_width_list)
 
     # make large canvas
     canvas_w = max(line_width_list) + (font_size + bg_size) * 2
@@ -1243,7 +1252,8 @@ def put_text_horizontal(font_size: int, text: str, width: int, height: int, alig
     canvas_border = np.clip(canvas_border, 0, 255)
     line_box = add_color(canvas_text, fg, canvas_border, bg)
 
-    x, y, w, h = cv2.boundingRect(canvas_border)
+    # Crop by alpha, not by the border canvas: without a border that canvas is empty
+    x, y, w, h = cv2.boundingRect(line_box[:, :, 3])
     return line_box[y:y+h, x:x+w]
 
 # def put_text(img: np.ndarray, text: str, line_count: int, x: int, y: int, w: int, h: int, fg: Tuple[int, int, int], bg: Optional[Tuple[int, int, int]]):

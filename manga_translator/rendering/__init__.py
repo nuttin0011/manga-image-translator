@@ -7,7 +7,7 @@ from shapely.geometry import Polygon
 from tqdm import tqdm
 
 # from .ballon_extractor import extract_ballon_region
-from . import text_render
+from . import place_text, text_render
 from .text_render_eng import render_textblock_list_eng
 from .text_render_pillow_eng import render_textblock_list_eng as render_textblock_list_eng_pillow
 from ..utils import (
@@ -45,6 +45,12 @@ def count_text_length(text: str) -> float:
             length += 1.0
     return length
 
+def minimum_font_size(img: np.ndarray, font_size_minimum: int) -> int:
+    """The smallest font size to set text in; -1 means one that suits the page's size."""
+    if font_size_minimum == -1:
+        font_size_minimum = round((img.shape[0] + img.shape[1]) / 200)
+    return max(1, font_size_minimum)
+
 def resize_regions_to_font_size(img: np.ndarray, text_regions: List['TextBlock'], font_size_fixed: int, font_size_offset: int, font_size_minimum: int):  
     """
     Adjust text region size to accommodate font size and translated text length.
@@ -60,11 +66,7 @@ def resize_regions_to_font_size(img: np.ndarray, text_regions: List['TextBlock']
         List of adjusted text region bounding boxes
     """    
     
-    # Define minimum font size
-    if font_size_minimum == -1:  
-        font_size_minimum = round((img.shape[0] + img.shape[1]) / 200)  
-    # logger.debug(f'font_size_minimum {font_size_minimum}')  
-    font_size_minimum = max(1, font_size_minimum)  
+    font_size_minimum = minimum_font_size(img, font_size_minimum)
 
     dst_points_list = []  
     for region in text_regions: 
@@ -247,6 +249,12 @@ async def dispatch(
 
     text_render.set_font(font_path)
     text_regions = list(filter(lambda region: region.translation, text_regions))
+
+    # Vertical source text set horizontally: in place of the source text, shaped like it, inside its box
+    text_regions = place_text.render_in_place(img, text_regions, font_size_fixed, font_size_offset,
+                                              minimum_font_size(img, font_size_minimum), hyphenate, line_spacing,
+                                              disable_font_border, render_mask,
+                                              lambda region: fg_bg_compare(*region.get_font_colors()))
 
     # Resize regions that are too small
     dst_points_list = resize_regions_to_font_size(img, text_regions, font_size_fixed, font_size_offset, font_size_minimum)

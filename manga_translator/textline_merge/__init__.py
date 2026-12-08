@@ -1,11 +1,15 @@
 import itertools
 import numpy as np
-from typing import List, Set
+from dataclasses import dataclass
+from typing import List, Optional, Set, Tuple
 from collections import Counter
 import networkx as nx
 from shapely.geometry import Polygon
 
 from ..utils import TextBlock, Quadrilateral, quadrilateral_can_merge_region
+from ..utils import paper_box
+
+JOIN_GAP = 1.5  # regions in one white box this many font sizes apart or closer are one caption
 
 def split_text_region(
         bboxes: List[Quadrilateral],
@@ -107,7 +111,80 @@ def split_text_region(
 #     box = np.array(box)
 #     return box
 
-def merge_bboxes_text_region(bboxes: List[Quadrilateral], width, height):
+@dataclass(frozen=True)
+class _Caption:
+    """A region candidate, with the white area most of the paper around it belongs to (0 for none)."""
+    label: int
+    direction: str
+    indices: frozenset
+    xyxy: Tuple[float, float, float, float]
+    font_size: float
+
+
+def _caption(bboxes: List[Quadrilateral], indices: Set[int], paper: paper_box.PaperMap) -> _Caption:
+    pts = np.concatenate([bboxes[i].pts for i in indices])
+    xyxy = (float(pts[:, 0].min()), float(pts[:, 1].min()), float(pts[:, 0].max()), float(pts[:, 1].max()))
+    direction = Counter(bboxes[i].direction for i in indices).most_common(1)[0][0]
+    font_size = max(bboxes[i].font_size for i in indices)
+    return _Caption(paper_box.paper_label(paper, xyxy), direction, frozenset(indices), xyxy, font_size)
+
+
+def _union(a: Tuple[float, ...], b: Tuple[float, ...]) -> Tuple[float, float, float, float]:
+    return min(a[0], b[0]), min(a[1], b[1]), max(a[2], b[2]), max(a[3], b[3])
+
+
+def _gap(a: Tuple[float, ...], b: Tuple[float, ...]) -> float:
+    dx = max(0.0, max(a[0], b[0]) - min(a[2], b[2]))
+    dy = max(0.0, max(a[1], b[1]) - min(a[3], b[3]))
+    return float(np.hypot(dx, dy))
+
+
+def _belong_together(a: _Caption, b: _Caption, paper: paper_box.PaperMap) -> bool:
+    """Close together, set the same way, and in one closed white box judged from the two together.
+
+    The box is judged from both, not from each: a short column alone is too small for its box to count as one.
+    """
+    if a.label == 0 or a.label != b.label or a.direction != b.direction:
+        return False
+    if _gap(a.xyxy, b.xyxy) > JOIN_GAP * max(a.font_size, b.font_size):
+        return False
+    box = paper_box.find_box(paper, _union(a.xyxy, b.xyxy))
+    return box is not None and box.label == a.label
+
+
+def _joined(a: _Caption, b: _Caption) -> _Caption:
+    return _Caption(a.label, a.direction, a.indices | b.indices, _union(a.xyxy, b.xyxy),
+                    max(a.font_size, b.font_size))
+
+
+def _join_pass(captions: List[_Caption], paper: paper_box.PaperMap) -> List[_Caption]:
+    joined: List[_Caption] = []
+    for caption in captions:
+        partner = next((i for i, c in enumerate(joined) if _belong_together(c, caption, paper)), None)
+        if partner is None:
+            joined = joined + [caption]
+        else:
+            joined = joined[:partner] + [_joined(joined[partner], caption)] + joined[partner + 1:]
+    return joined
+
+
+def join_same_box(bboxes: List[Quadrilateral], region_indices: List[Set[int]], img: np.ndarray) -> List[Set[int]]:
+    """Join regions that sit close together in one closed white box.
+
+    They are the columns or rows of one caption that split_text_region cut apart, for instance two columns set
+    further apart than it allows. A translator given them as separate lines may merge them in its answer, and
+    then every later translation lands on the wrong region.
+    """
+    paper = paper_box.paper_map(img)
+    captions = [_caption(bboxes, indices, paper) for indices in region_indices]
+    while True:
+        joined = _join_pass(captions, paper)
+        if len(joined) == len(captions):
+            return [set(c.indices) for c in joined]
+        captions = joined
+
+
+def merge_bboxes_text_region(bboxes: List[Quadrilateral], width, height, img: Optional[np.ndarray] = None):
     # step 0: merge quadrilaterals that belong to the same textline
     # u = 0
     # removed_counter = 0
@@ -139,6 +216,8 @@ def merge_bboxes_text_region(bboxes: List[Quadrilateral], width, height):
     region_indices: List[Set[int]] = []
     for node_set in nx.algorithms.components.connected_components(G):
          region_indices.extend(split_text_region(bboxes, node_set, width, height))
+    if img is not None:
+        region_indices = join_same_box(bboxes, region_indices, img)
 
     # step 3: return regions
     for node_set in region_indices:
@@ -181,7 +260,9 @@ def merge_bboxes_text_region(bboxes: List[Quadrilateral], width, height):
         # yield overall bbox and sorted indices
         yield txtlns, (fg_r, fg_g, fg_b), (bg_r, bg_g, bg_b)
 
-async def dispatch(textlines: List[Quadrilateral], width: int, height: int, verbose: bool = False) -> List[TextBlock]:
+async def dispatch(textlines: List[Quadrilateral], width: int, height: int, verbose: bool = False,
+                   img: Optional[np.ndarray] = None) -> List[TextBlock]:
+    """Group textlines into text regions. With img (the page, RGB), regions in one white box are joined."""
     # print(width, height)
     # import re
     # for l in textlines:
@@ -190,7 +271,7 @@ async def dispatch(textlines: List[Quadrilateral], width: int, height: int, verb
     #     print(s)
 
     text_regions: List[TextBlock] = []
-    for (txtlns, fg_color, bg_color) in merge_bboxes_text_region(textlines, width, height):
+    for (txtlns, fg_color, bg_color) in merge_bboxes_text_region(textlines, width, height, img):
         total_logprobs = 0
         for txtln in txtlns:
             total_logprobs += np.log(txtln.prob) * txtln.area
