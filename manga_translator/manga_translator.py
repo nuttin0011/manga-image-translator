@@ -60,6 +60,95 @@ class TranslationInterrupt(Exception):
     """
     pass
 
+# Target languages that write quotes and brackets the CJK way (「」『』【】（）).
+CJK_PUNCTUATION_LANGS = frozenset({'CHS', 'CHT', 'JPN'})
+
+# [the form the source uses, *forms a translator may have turned it into]
+_PUNCTUATION_CHECK_ITEMS = [
+    # Round brackets
+    ["(", "（", "「", "【"],
+    ["（", "(", "「", "【"],
+    [")", "）", "」", "】"],
+    ["）", ")", "」", "】"],
+    # Square brackets
+    ["[", "［", "【", "「"],
+    ["［", "[", "【", "「"],
+    ["]", "］", "】", "」"],
+    ["］", "]", "】", "」"],
+    # Quotes
+    ["「", "“", "‘", "『", "【"],
+    ["」", "”", "’", "』", "】"],
+    ["『", "“", "‘", "「", "【"],
+    ["』", "”", "’", "」", "】"],
+    # 【】
+    ["【", "(", "（", "「", "『", "["],
+    ["】", ")", "）", "」", "』", "]"],
+]
+
+# [replacement, what it replaces], applied to every translation into a CJK language
+_PUNCTUATION_REPLACEMENTS = [
+    ["「", "“"],
+    ["「", "‘"],
+    ["」", "”"],
+    ["」", "’"],
+    ["【", "["],
+    ["】", "]"],
+]
+
+
+def correct_cjk_punctuation(text: str, translation: str, target_lang: str) -> str:
+    """Give a translation into Chinese or Japanese the quotes and brackets of its source.
+
+    Translators often turn 「」 into “” or （ into (. For any other target language the
+    translation is returned unchanged: these rules would turn the apostrophe in "It’s"
+    into 」 and English brackets into full-width ones.
+    """
+    if target_lang not in CJK_PUNCTUATION_LANGS or not text or not translation:
+        return translation
+
+    if '『' in text and '』' in text:
+        quote_type = '『』'
+    elif '「' in text and '」' in text:
+        quote_type = '「」'
+    elif '【' in text and '】' in text:
+        quote_type = '【】'
+    else:
+        quote_type = None
+
+    if quote_type:
+        src_quote_count = text.count(quote_type[0])
+        dst_dquote_count = translation.count('"')
+        dst_fwquote_count = translation.count('＂')
+        if (src_quote_count > 0 and
+                (src_quote_count == dst_dquote_count or src_quote_count == dst_fwquote_count) and
+                not translation.isascii()):
+            translation = re.sub(r'"([^"]*)"', quote_type[0] + r'\1' + quote_type[1], translation)
+
+    # Where the source uses one form, its count says how many variants to turn back into it
+    for v in _PUNCTUATION_CHECK_ITEMS:
+        num_src_std = text.count(v[0])
+        num_src_var = sum(text.count(t) for t in v[1:])
+        num_dst_std = translation.count(v[0])
+        num_dst_var = sum(translation.count(t) for t in v[1:])
+        if (num_src_std > 0 and
+                num_src_std != num_src_var and
+                num_src_std == num_dst_std + num_dst_var):
+            for t in v[1:]:
+                translation = translation.replace(t, v[0])
+
+    for v in _PUNCTUATION_REPLACEMENTS:
+        translation = translation.replace(v[1], v[0])
+    return translation
+
+
+def translation_output_lang(translator_config) -> str:
+    """The language translations end up in: the last step of a translator chain, else target_lang."""
+    chain = translator_config.translator_chain
+    if translator_config.selective_translation is None and chain:
+        return chain.split(';')[-1].split(':')[-1]
+    return translator_config.target_lang
+
+
 def load_dictionary(file_path):
     dictionary = []
     if file_path and os.path.exists(file_path):
@@ -1122,85 +1211,10 @@ class MangaTranslator:
                 region._alignment = config.render.alignment  
                 region._direction = config.render.direction  
 
-        # Punctuation correction logic. for translators often incorrectly change quotation marks from the source language to those commonly used in the target language.
-        check_items = [
-            # 圆括号处理
-            ["(", "（", "「", "【"],
-            ["（", "(", "「", "【"],
-            [")", "）", "」", "】"],
-            ["）", ")", "」", "】"],
-            
-            # 方括号处理
-            ["[", "［", "【", "「"],
-            ["［", "[", "【", "「"],
-            ["]", "］", "】", "」"],
-            ["］", "]", "】", "」"],
-            
-            # 引号处理
-            ["「", "“", "‘", "『", "【"],
-            ["」", "”", "’", "』", "】"],
-            ["『", "“", "‘", "「", "【"],
-            ["』", "”", "’", "」", "】"],
-            
-            # 新增【】处理
-            ["【", "(", "（", "「", "『", "["],
-            ["】", ")", "）", "」", "』", "]"],
-        ]
-
-        replace_items = [
-            ["「", "“"],
-            ["「", "‘"],
-            ["」", "”"],
-            ["」", "’"],
-            ["【", "["],  
-            ["】", "]"],  
-        ]
-
+        # Translators often swap the source's CJK quotes and brackets for Western ones
         for region in ctx.text_regions:
-            if region.text and region.translation:
-                if '『' in region.text and '』' in region.text:
-                    quote_type = '『』'
-                elif '「' in region.text and '」' in region.text:
-                    quote_type = '「」'
-                elif '【' in region.text and '】' in region.text: 
-                    quote_type = '【】'
-                else:
-                    quote_type = None
-                
-                if quote_type:
-                    src_quote_count = region.text.count(quote_type[0])
-                    dst_dquote_count = region.translation.count('"')
-                    dst_fwquote_count = region.translation.count('＂')
-                    
-                    if (src_quote_count > 0 and
-                        (src_quote_count == dst_dquote_count or src_quote_count == dst_fwquote_count) and
-                        not region.translation.isascii()):
-                        
-                        if quote_type == '「」':
-                            region.translation = re.sub(r'"([^"]*)"', r'「\1」', region.translation)
-                        elif quote_type == '『』':
-                            region.translation = re.sub(r'"([^"]*)"', r'『\1』', region.translation)
-                        elif quote_type == '【】':  
-                            region.translation = re.sub(r'"([^"]*)"', r'【\1】', region.translation)
-
-                # === 优化后的数量判断逻辑 ===
-                # === Optimized quantity judgment logic ===
-                for v in check_items:
-                    num_src_std = region.text.count(v[0])
-                    num_src_var = sum(region.text.count(t) for t in v[1:])
-                    num_dst_std = region.translation.count(v[0])
-                    num_dst_var = sum(region.translation.count(t) for t in v[1:])
-                    
-                    if (num_src_std > 0 and
-                        num_src_std != num_src_var and
-                        num_src_std == num_dst_std + num_dst_var):
-                        for t in v[1:]:
-                            region.translation = region.translation.replace(t, v[0])
-
-                # 强制替换规则
-                # Forced replacement rules
-                for v in replace_items:
-                    region.translation = region.translation.replace(v[1], v[0])
+            region.translation = correct_cjk_punctuation(
+                region.text, region.translation, translation_output_lang(config.translator))
 
         # 注意：翻译结果的保存移动到了翻译流程的最后，确保保存的是最终结果而不是重试前的结果
 
@@ -2358,83 +2372,10 @@ class MangaTranslator:
         if not ctx.text_regions:
             return []
             
-        check_items = [
-            # 圆括号处理
-            ["(", "（", "「", "【"],
-            ["（", "(", "「", "【"],
-            [")", "）", "」", "】"],
-            ["）", ")", "」", "】"],
-            
-            # 方括号处理
-            ["[", "［", "【", "「"],
-            ["［", "[", "【", "「"],
-            ["]", "］", "】", "」"],
-            ["］", "]", "】", "」"],
-            
-            # 引号处理
-            ["「", "“", "‘", "『", "【"],
-            ["」", "”", "’", "』", "】"],
-            ["『", "“", "‘", "「", "【"],
-            ["』", "”", "’", "」", "】"],
-            
-            # 新增【】处理
-            ["【", "(", "（", "「", "『", "["],
-            ["】", ")", "）", "」", "』", "]"],
-        ]
-
-        replace_items = [
-            ["「", "“"],
-            ["「", "‘"],
-            ["」", "”"],
-            ["」", "’"],
-            ["【", "["],  
-            ["】", "]"],  
-        ]
-
+        # Translators often swap the source's CJK quotes and brackets for Western ones
         for region in ctx.text_regions:
-            if region.text and region.translation:
-                # 引号处理逻辑
-                if '『' in region.text and '』' in region.text:
-                    quote_type = '『』'
-                elif '「' in region.text and '」' in region.text:
-                    quote_type = '「」'
-                elif '【' in region.text and '】' in region.text: 
-                    quote_type = '【】'
-                else:
-                    quote_type = None
-                
-                if quote_type:
-                    src_quote_count = region.text.count(quote_type[0])
-                    dst_dquote_count = region.translation.count('"')
-                    dst_fwquote_count = region.translation.count('＂')
-                    
-                    if (src_quote_count > 0 and
-                        (src_quote_count == dst_dquote_count or src_quote_count == dst_fwquote_count) and
-                        not region.translation.isascii()):
-                        
-                        if quote_type == '「」':
-                            region.translation = re.sub(r'"([^"]*)"', r'「\1」', region.translation)
-                        elif quote_type == '『』':
-                            region.translation = re.sub(r'"([^"]*)"', r'『\1』', region.translation)
-                        elif quote_type == '【】':  
-                            region.translation = re.sub(r'"([^"]*)"', r'【\1】', region.translation)
-
-                # 括号修正逻辑
-                for v in check_items:
-                    num_src_std = region.text.count(v[0])
-                    num_src_var = sum(region.text.count(t) for t in v[1:])
-                    num_dst_std = region.translation.count(v[0])
-                    num_dst_var = sum(region.translation.count(t) for t in v[1:])
-                    
-                    if (num_src_std > 0 and
-                        num_src_std != num_src_var and
-                        num_src_std == num_dst_std + num_dst_var):
-                        for t in v[1:]:
-                            region.translation = region.translation.replace(t, v[0])
-
-                # 强制替换规则
-                for v in replace_items:
-                    region.translation = region.translation.replace(v[1], v[0])
+            region.translation = correct_cjk_punctuation(
+                region.text, region.translation, translation_output_lang(config.translator))
 
         # 注意：翻译结果的保存移动到了translate方法的最后，确保保存的是最终结果
 
