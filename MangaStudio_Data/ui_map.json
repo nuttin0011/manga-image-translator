@@ -629,18 +629,19 @@
     "default": "Automatic",
     "values": [
       "Automatic",
-      "High VRAM",
-      "Low VRAM"
+      "Page by page",
+      "Page groups",
+      "Stage by stage"
     ],
-    "tooltip": "Automatic: Chooses the best mode based on your GPU's VRAM.\nHigh VRAM: Processes all images at once. Fastest, for GPUs with >6GB VRAM.\nLow VRAM: Processes images in small groups to prevent errors on GPUs with <=6GB VRAM."
+    "tooltip": "Automatic: Stage by stage for a local LLM, Page groups for GPUs with 6 GB or less, otherwise Page by page.\nPage by page: one page at a time, every model stays loaded (was 'High VRAM').\nPage groups: a fresh run every few pages, for small GPUs (was 'Low VRAM').\nStage by stage: find and read the text of every page, translate them all, then erase and draw them all; each stage frees its models so the next has the whole GPU."
   },
   "batch_size": {
     "widget": "entry",
     "group": "Extra Settings",
     "order": 720,
-    "label": "Batch Size (Low VRAM Only):",
-    "default": "5",
-    "tooltip": "How many images to process at a time in Low VRAM mode.\nSmaller numbers use less VRAM but are slower."
+    "label": "Pages per round:",
+    "default": "50",
+    "tooltip": "Page groups: pages per run. Stage by stage: pages per round of stages.\n0 means the whole folder. Stage by stage keeps every page of a round in RAM."
   },
   "preset_manager": {
     "widget": "preset_manager",

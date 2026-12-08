@@ -36,10 +36,12 @@ class Pipeline:
             return None
         return str(size)
 
-    def run(self, job, output_path, config_dict, log_callback, is_verbose=False, output_format='png'):
+    def run(self, job, output_path, config_dict, log_callback, is_verbose=False, output_format='png',
+            pages_per_round=None):
         """
         Runs a job using a provided configuration dictionary.
         Now supports passing all command line arguments.
+        pages_per_round: run stage by stage, this many pages per round, freeing each stage's models.
         """
         log_callback("PIPELINE", f"Starting job '{os.path.basename(job['source_path'])}'.")
         self._stopped_by_user = False
@@ -75,7 +77,8 @@ class Pipeline:
 
             if job['settings'].get('processing_device') == 'NVIDIA GPU':
                 command.append("--use-gpu")
-            
+            if pages_per_round:
+                command.extend(["--batch-size", str(pages_per_round), "--unload-between-stages"])
 
             return self._execute_subprocess(log_callback, command)
         except Exception as e:

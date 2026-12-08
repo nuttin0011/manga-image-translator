@@ -11,7 +11,7 @@ import sys
 import traceback
 import numpy as np
 from PIL import Image
-from typing import Optional, Any, List
+from typing import Optional, Any, Awaitable, Callable, List
 import py3langid as langid
 
 from .config import Config, Colorizer, Detector, Translator, Renderer, Inpainter
@@ -38,9 +38,31 @@ from .translators import (
     prepare as prepare_translation,
     unload as unload_translation,
 )
-from .translators.common import ISO_639_1_TO_VALID_LANGUAGES
+from .translators.common import ISO_639_1_TO_VALID_LANGUAGES, CommonTranslator
 from .colorization import dispatch as dispatch_colorization, prepare as prepare_colorization, unload as unload_colorization
 from .rendering import dispatch as dispatch_rendering, dispatch_eng_render, dispatch_eng_render_pillow
+from .colorization import colorizer_cache
+from .detection import detector_cache
+from .inpainting import inpainter_cache
+from .ocr import ocr_cache
+from .translators import translator_cache
+from .upscaling import upscaler_cache
+
+# Stage by stage (--unload-between-stages): the models each stage leaves behind
+MODEL_CACHES = {'colorization': colorizer_cache, 'upscaling': upscaler_cache, 'detection': detector_cache,
+                'ocr': ocr_cache, 'inpainting': inpainter_cache, 'translation': translator_cache}
+# Freed before translating. Inpainting too: pre-processing preloads it, and the last round left it loaded.
+IMAGE_TOOLS = ('colorization', 'upscaling', 'detection', 'ocr', 'inpainting')
+
+PageDone = Callable[[int, 'Context'], Awaitable[None]]
+
+
+async def _release_model(model) -> None:
+    """Free a model's memory: offline weights are dropped; a translator frees what its own unload frees."""
+    if isinstance(model, CommonTranslator):
+        await model.unload(None)
+    elif isinstance(model, ModelWrapper):
+        await model.unload()
 
 # Will be overwritten by __main__.py if module is being run directly (with python -m)
 logger = logging.getLogger('manga_translator')
@@ -204,6 +226,7 @@ class MangaTranslator:
         self.verbose = False
         self.models_ttl = 0
         self.batch_size = 1  # 默认不批量处理
+        self.unload_between_stages = False
 
         self._progress_hooks = []
         self._add_logger_hook()
@@ -365,7 +388,8 @@ class MangaTranslator:
         self.font_path = params.get('font_path', None)
         self.models_ttl = params.get('models_ttl', 0)
         self.batch_size = params.get('batch_size', 1)  # 添加批量大小参数
-        
+        self.unload_between_stages = params.get('unload_between_stages', False)
+
         # 验证batch_concurrent参数
         if self.batch_concurrent and self.batch_size < 2:
             logger.warning('--batch-concurrent requires --batch-size to be at least 2. When batch_size is 1, concurrent mode has no effect.')
@@ -800,6 +824,17 @@ class MangaTranslator:
             torch.cuda.empty_cache()  # empty CUDA cache
         elif torch.xpu.is_available():
             torch.xpu.empty_cache()
+
+    async def _unload_stage_models(self, tools) -> None:
+        """Free every loaded model of these tools, so the next stage has the memory to itself."""
+        import gc
+        for tool in tools:
+            for key, model in list(MODEL_CACHES[tool].items()):
+                await _release_model(model)
+                await self._unload_model(tool, key)
+        gc.collect()
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
 
     # Background models cleanup job.
     async def _detector_cleanup_job(self):
@@ -1469,24 +1504,29 @@ class MangaTranslator:
 
         self.add_progress_hook(ph)
 
-    async def translate_batch(self, images_with_configs: List[tuple], batch_size: int = None, image_names: List[str] = None) -> List[Context]:
+    async def translate_batch(self, images_with_configs: List[tuple], batch_size: int = None, image_names: List[str] = None,
+                              page_done: Optional[PageDone] = None) -> List[Context]:
         """
         批量翻译多张图片，在翻译阶段进行批量处理以提高效率
         Args:
             images_with_configs: List of (image, config) tuples
             batch_size: 批量大小，如果为None则使用实例的batch_size
             image_names: 已弃用的参数，保留用于兼容性
+            page_done: awaited with (index, ctx) as soon as each page is finished, so it can be saved
         Returns:
             List of Context objects with translation results
         """
         batch_size = batch_size or self.batch_size
-        if batch_size <= 1:
+        # Stage by stage keeps its stages even for a one-page round (the last page of a folder, say)
+        if batch_size <= 1 and not self.unload_between_stages:
             # 不使用批量处理时，回到原来的逐个处理方式
             logger.debug('Batch size <= 1, switching to individual processing mode')
             results = []
             for i, (image, config) in enumerate(images_with_configs):
                 ctx = await self.translate(image, config)  # 单页翻译时正常保存上下文
                 results.append(ctx)
+                if page_done is not None:
+                    await page_done(i, ctx)
             return results
         
         logger.debug(f'Starting batch translation: {len(images_with_configs)} images, batch size: {batch_size}')
@@ -1592,7 +1632,10 @@ class MangaTranslator:
             return results
             
         logger.debug(f'Pre-processing completed: {len(pre_translation_contexts)} images')
-            
+        if self.unload_between_stages:
+            logger.info('Stage by stage: freeing the detection, OCR and inpainting models before translating')
+            await self._unload_stage_models(IMAGE_TOOLS)
+
         # 批量翻译处理
         logger.debug('Starting batch translation phase...')
         try:
@@ -1637,6 +1680,10 @@ class MangaTranslator:
                     logger.error(f'Individual page translation failed: {individual_error}')
                     translated_contexts.append((ctx, config))
         
+        if self.unload_between_stages:
+            logger.info('Stage by stage: freeing the translator before inpainting')
+            await self._unload_stage_models(('translation',))
+
         # 完成翻译后的处理
         logger.debug('Starting post-processing phase...')
         for i, (ctx, config) in enumerate(translated_contexts):
@@ -1657,7 +1704,9 @@ class MangaTranslator:
             except Exception as e:
                 logger.error(f'Image {i+1} post-processing error: {e}')
                 results.append(ctx)
-        
+            if page_done is not None:
+                await page_done(i, ctx)
+
         logger.info(f'Batch translation completed: processed {len(results)} images')
 
         # 批处理完成后，保存所有页面的最终翻译结果

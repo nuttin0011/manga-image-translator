@@ -154,7 +154,8 @@ class MangaTranslatorLocal(MangaTranslator):
                 raise FileExistsError(_dest)
 
             # 检查是否使用批量处理
-            if self.batch_size > 1:
+            # Stage by stage needs the batch path even for one page per round
+            if self.batch_size > 1 or self.unload_between_stages:
                 await self._translate_folder_batch(path, _dest, params, config, file_ext)
             else:
                 # 原有的逐个处理方式
@@ -330,6 +331,114 @@ class MangaTranslatorLocal(MangaTranslator):
         with open(text_output_file, 'a', encoding='utf-8') as f:
             f.write(s)
 
+    def _save_batch_page(self, ctx, img, file_path: str, output_dest: str, params: dict, batch_config) -> int:
+        """Save one page of a batch; returns 1 if a file was written."""
+        saved = 0
+        # 检查是否应该跳过没有文本的图片（遵循skip_no_text参数）
+        if self.skip_no_text and ctx and not ctx.text_regions:
+            logger.debug(f'Not saving due to --skip-no-text: {file_path}')
+            return 0
+
+        if ctx and ctx.result:
+            logger.debug(f'Saving translation result: "{output_dest}"')
+            save_ctx = Context(**params)
+            save_ctx.result = ctx.result
+            save_ctx.text_regions = ctx.text_regions
+            save_ctx.gimp_font = batch_config.render.gimp_font
+            save_ctx.save_quality = self.save_quality
+
+            save_result(ctx.result, output_dest, save_ctx)
+            saved = 1
+
+            # 保存文本文件（如果需要）
+            if self.save_text or self.save_text_file or self.prep_manual:
+                if self.prep_manual:
+                    p, ext = os.path.splitext(output_dest)
+                    img_filename = p + '-orig' + ext
+                    img_path = os.path.join(os.path.dirname(output_dest), img_filename)
+                    img.save(img_path, quality=self.save_quality)
+                if ctx.text_regions:
+                    self._save_text_to_file(file_path, ctx)
+        else:
+            # 处理没有结果的情况 - 改进逻辑以区分不同情况
+            has_original_text = ctx and hasattr(ctx, 'text_regions') and ctx.text_regions
+
+            if not ctx:
+                logger.warning(f'Translation failed: {file_path} (context is None)')
+                save_reason = "no_context"
+            elif not hasattr(ctx, 'result'):
+                logger.warning(f'Translation failed: {file_path} (no result attribute)')
+                save_reason = "no_result_attr"
+            elif ctx.result is None:
+                if has_original_text:
+                    # 有原文但没有翻译结果，需要判断是否因为过滤导致
+                    # 检查是否所有region都被过滤掉了（有translation但为空或被过滤）
+                    filtered_by_processing = all(
+                        hasattr(region, 'translation') and 
+                        (not region.translation.strip() or  # 空翻译
+                         region.translation.isnumeric() or  # 数字翻译
+                         region.text.lower().strip() == region.translation.lower().strip())  # 翻译与原文相同
+                        for region in ctx.text_regions
+                    ) if ctx.text_regions else False
+
+                    if filtered_by_processing:
+                        # logger.warning(f'Translation filtered out by post-processing: {file_path}')
+                        save_reason = "filtered_translation"
+                    else:
+                        # logger.warning(f'Translation failed with original text present: {file_path} (result is None but has text_regions)')
+                        save_reason = "translation_failed_with_text"
+                else:
+                    # logger.warning(f'Translation failed: {file_path} (result is None, no original text)')
+                    save_reason = "no_original_text"
+            else:
+                logger.warning(f'Translation failed: {file_path} (unexpected condition)')
+                save_reason = "unexpected"
+
+            # 决定是否保存图片
+            should_save = True
+            if save_reason == "translation_failed_with_text":
+                # 有原文但翻译失败且不是因为过滤导致，不保存图片以便重试
+                should_save = False
+                # logger.info(f'Skipping save for retry: {file_path} (translation failed but has original text)')
+
+            # 如果不跳过无文本图片，且决定保存，则保存原图
+            if should_save and not self.skip_no_text:
+                logger.info(f'Saving original image ({save_reason}): {file_path}')
+                try:
+                    # 确保目标目录存在
+                    os.makedirs(os.path.dirname(output_dest), exist_ok=True)
+
+                    # 保存原图到目标位置
+                    if self.save_quality and self.save_quality < 100:
+                        # 如果设置了压缩质量，转换为RGB并压缩保存
+                        img_copy = img.convert('RGB') if img.mode != 'RGB' else img.copy()
+                        img_copy.save(output_dest, quality=self.save_quality, format='JPEG')
+                    else:
+                        # 保持原始格式和质量
+                        img.save(output_dest)
+
+                    logger.info(f'Original image saved: "{output_dest}"')
+                    saved = 1  # 即使是原图也计入处理数量
+                except Exception as save_error:
+                    logger.error(f'Failed to save original image: {file_path}, error: {save_error}')
+            else:
+                if not should_save:
+                    logger.debug(f'Skipped saving for retry: {file_path}')
+                elif self.skip_no_text:
+                    logger.debug(f'Skipped saving due to --skip-no-text: {file_path}')
+        return saved
+
+    @staticmethod
+    def _open_batch(tasks: list, config: Config) -> list:
+        """Open one round's images; a file that went missing or broke since the scan is skipped."""
+        batch = []
+        for file_path, output_dest in tasks:
+            try:
+                batch.append((Image.open(file_path), config, file_path, output_dest))
+            except Exception as e:
+                logger.warning(f'Failed to open image: {file_path}, error: {e}')
+        return batch
+
     async def _translate_folder_batch(self, path: str, dest: str, params: dict, config: Config, file_ext: str):
         """使用批量处理方式翻译文件夹中的图片"""
         
@@ -364,12 +473,12 @@ class MangaTranslatorLocal(MangaTranslator):
                     logger.debug(f'Skipping already translated file: "{output_dest}"')
                     continue
                     
-                # 尝试加载图片
+                # 尝试加载图片 (only checked here: each batch opens its own images,
+                # so a big folder does not keep every file open at once)
                 try:
-                    img = Image.open(file_path)
-                    img.verify()
-                    img = Image.open(file_path)  # 重新打开因为verify会关闭文件
-                    image_tasks.append((img, config, file_path, output_dest))
+                    with Image.open(file_path) as probe:
+                        probe.verify()
+                    image_tasks.append((file_path, output_dest))
                 except Exception as e:
                     logger.warning(f'Failed to open image: {file_path}, error: {e}')
                     continue
@@ -389,7 +498,10 @@ class MangaTranslatorLocal(MangaTranslator):
             # 使用固定批次大小
             current_batch_size = base_batch_size
                 
-            batch = image_tasks[i:i + current_batch_size]
+            batch = self._open_batch(image_tasks[i:i + current_batch_size], config)
+            if not batch:
+                i += current_batch_size
+                continue
             batch_num = i // base_batch_size + 1
             total_batches = (len(image_tasks) + base_batch_size - 1) // base_batch_size
             
@@ -420,102 +532,13 @@ class MangaTranslatorLocal(MangaTranslator):
                 # 批量翻译
                 logger.debug(f'Starting batch translation for {len(batch)} images...')
                 # 不再需要提取图片名称，直接进行批量翻译
-                batch_results = await self.translate_batch(images_with_configs, len(batch))
-                
-                # 保存结果
-                for j, (ctx, (img, _, file_path, output_dest)) in enumerate(zip(batch_results, batch)):
-                    # 检查是否应该跳过没有文本的图片（遵循skip_no_text参数）
-                    if self.skip_no_text and ctx and not ctx.text_regions:
-                        logger.debug(f'Not saving due to --skip-no-text: {file_path}')
-                        continue
-                        
-                    if ctx and ctx.result:
-                        logger.debug(f'Saving translation result: "{output_dest}"')
-                        save_ctx = Context(**params)
-                        save_ctx.result = ctx.result
-                        save_ctx.text_regions = ctx.text_regions
-                        save_ctx.gimp_font = batch_config.render.gimp_font
-                        save_ctx.save_quality = self.save_quality
-                        
-                        save_result(ctx.result, output_dest, save_ctx)
-                        translated_count += 1
-                        
-                        # 保存文本文件（如果需要）
-                        if self.save_text or self.save_text_file or self.prep_manual:
-                            if self.prep_manual:
-                                p, ext = os.path.splitext(output_dest)
-                                img_filename = p + '-orig' + ext
-                                img_path = os.path.join(os.path.dirname(output_dest), img_filename)
-                                img.save(img_path, quality=self.save_quality)
-                            if ctx.text_regions:
-                                self._save_text_to_file(file_path, ctx)
-                    else:
-                        # 处理没有结果的情况 - 改进逻辑以区分不同情况
-                        has_original_text = ctx and hasattr(ctx, 'text_regions') and ctx.text_regions
-                        
-                        if not ctx:
-                            logger.warning(f'Translation failed: {file_path} (context is None)')
-                            save_reason = "no_context"
-                        elif not hasattr(ctx, 'result'):
-                            logger.warning(f'Translation failed: {file_path} (no result attribute)')
-                            save_reason = "no_result_attr"
-                        elif ctx.result is None:
-                            if has_original_text:
-                                # 有原文但没有翻译结果，需要判断是否因为过滤导致
-                                # 检查是否所有region都被过滤掉了（有translation但为空或被过滤）
-                                filtered_by_processing = all(
-                                    hasattr(region, 'translation') and 
-                                    (not region.translation.strip() or  # 空翻译
-                                     region.translation.isnumeric() or  # 数字翻译
-                                     region.text.lower().strip() == region.translation.lower().strip())  # 翻译与原文相同
-                                    for region in ctx.text_regions
-                                ) if ctx.text_regions else False
-                                
-                                if filtered_by_processing:
-                                    # logger.warning(f'Translation filtered out by post-processing: {file_path}')
-                                    save_reason = "filtered_translation"
-                                else:
-                                    # logger.warning(f'Translation failed with original text present: {file_path} (result is None but has text_regions)')
-                                    save_reason = "translation_failed_with_text"
-                            else:
-                                # logger.warning(f'Translation failed: {file_path} (result is None, no original text)')
-                                save_reason = "no_original_text"
-                        else:
-                            logger.warning(f'Translation failed: {file_path} (unexpected condition)')
-                            save_reason = "unexpected"
-                            
-                        # 决定是否保存图片
-                        should_save = True
-                        if save_reason == "translation_failed_with_text":
-                            # 有原文但翻译失败且不是因为过滤导致，不保存图片以便重试
-                            should_save = False
-                            # logger.info(f'Skipping save for retry: {file_path} (translation failed but has original text)')
-                        
-                        # 如果不跳过无文本图片，且决定保存，则保存原图
-                        if should_save and not self.skip_no_text:
-                            logger.info(f'Saving original image ({save_reason}): {file_path}')
-                            try:
-                                # 确保目标目录存在
-                                os.makedirs(os.path.dirname(output_dest), exist_ok=True)
-                                
-                                # 保存原图到目标位置
-                                if self.save_quality and self.save_quality < 100:
-                                    # 如果设置了压缩质量，转换为RGB并压缩保存
-                                    img_copy = img.convert('RGB') if img.mode != 'RGB' else img.copy()
-                                    img_copy.save(output_dest, quality=self.save_quality, format='JPEG')
-                                else:
-                                    # 保持原始格式和质量
-                                    img.save(output_dest)
-                                
-                                logger.info(f'Original image saved: "{output_dest}"')
-                                translated_count += 1  # 即使是原图也计入处理数量
-                            except Exception as save_error:
-                                logger.error(f'Failed to save original image: {file_path}, error: {save_error}')
-                        else:
-                            if not should_save:
-                                logger.debug(f'Skipped saving for retry: {file_path}')
-                            elif self.skip_no_text:
-                                logger.debug(f'Skipped saving due to --skip-no-text: {file_path}')
+                async def save_page(index, ctx, batch=batch, batch_config=batch_config):
+                    nonlocal translated_count
+                    img, _, file_path, output_dest = batch[index]
+                    translated_count += self._save_batch_page(ctx, img, file_path, output_dest, params, batch_config)
+
+                # Each page is saved as soon as it is rendered, so stopping mid-batch keeps the finished pages
+                await self.translate_batch(images_with_configs, len(batch), page_done=save_page)
                 # 成功处理批次，重置连续错误计数
                 logger.debug(f'Batch {batch_num} processed successfully')
                         

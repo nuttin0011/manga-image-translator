@@ -188,6 +188,17 @@ def test_box_tooltip_follows_a_job_load_with_signals_blocked(loader, studio_app_
     assert combo.toolTip() == info['value_help']['sd']
 
 
+def test_a_job_saved_as_high_vram_loads_as_page_by_page(loader, studio_app_class):
+    from PySide6.QtWidgets import QButtonGroup
+
+    container = studio_app_class._create_segmented_button(None, loader.full_config_data['processing_mode'])
+    owner = SimpleNamespace(config_loader=loader)
+
+    studio_app_class._set_widget_value(owner, 'processing_mode', 'High VRAM', container)
+
+    assert container.findChild(QButtonGroup).checkedButton().text() == 'Page by page'
+
+
 def test_translator_tooltip_starts_with_its_help(loader, studio_app_class):
     combo = combobox(studio_app_class, loader.full_config_data['translator'])
     owner = SimpleNamespace(config_loader=loader, setting_widgets={'translator': combo})

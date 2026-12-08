@@ -35,6 +35,7 @@ from PIL import Image
 # Core non-UI imports remain the same
 from app.core.pipeline import Pipeline
 from app.core.config_loader import ConfigLoader
+from app.core import processing_mode as pm
 from app.core.constants import (
     LANGUAGES, TRANSLATOR_GROUPS, TRANSLATOR_CAPABILITIES, LOG_COLORS
 )
@@ -479,12 +480,13 @@ class TranslatorStudioApp(QMainWindow):
 
             if self.detected_vram_gb > 0:
                 vram_text = f"Detected {self.detected_vram_gb:.2f} GB of VRAM. "
-                if self.detected_vram_gb <= 6:
-                    vram_text += "<b>Recommendation: 'Low VRAM' mode.</b>"
+                if self.detected_vram_gb <= pm.LOW_VRAM_GB:
+                    vram_text += f"<b>Automatic uses '{pm.PAGE_GROUPS}'</b>"
                 else:
-                    vram_text += "<b>Recommendation: 'High VRAM' mode.</b>"
+                    vram_text += f"<b>Automatic uses '{pm.PAGE_BY_PAGE}'</b>"
+                vram_text += f", or '{pm.STAGE_BY_STAGE}' with a local LLM."
             else:
-                vram_text = "Could not detect GPU VRAM. 'Low VRAM' mode is recommended for safety."
+                vram_text = f"Could not detect GPU VRAM. '{pm.PAGE_GROUPS}' is recommended for safety."
 
             vram_info_label.setText(vram_text)
             layout.addWidget(vram_info_label)
@@ -1723,6 +1725,8 @@ class TranslatorStudioApp(QMainWindow):
                         value_to_check = "Disabled"
                     else:
                         value_to_check = f"{value}x"
+                elif key == "processing_mode":
+                    value_to_check = pm.normalize_mode(value)  # jobs saved as 'High VRAM' / 'Low VRAM'
 
                 for button in button_group.buttons():
                     if button.text() == value_to_check:
@@ -2430,12 +2434,8 @@ class TranslatorStudioApp(QMainWindow):
                 self._toggle_ui_state(True, job['id'])
 
                 settings = job.get('settings', {})
-                selected_mode = settings.get('processing_mode', 'Automatic')
                 output_format = settings.get('output_format', 'png')
-
-                mode_to_use = 'High VRAM'
-                if selected_mode == 'Low VRAM' or (selected_mode == 'Automatic' and self.detected_vram_gb > 0 and self.detected_vram_gb <= 6):
-                    mode_to_use = 'Low VRAM'
+                mode_to_use = pm.resolve_mode(settings.get('processing_mode'), settings, self.detected_vram_gb)
 
                 # --- NEW FOLDER NAMING LOGIC ---
                 source_path = job['source_path']
@@ -2480,14 +2480,10 @@ class TranslatorStudioApp(QMainWindow):
                 self.log("INFO", f"Found {len(files_to_process)} unprocessed image(s) for job '{job['name']}'.")
 
                 success = True
-                if mode_to_use == 'Low VRAM':
-                    try:
-                        batch_size = int(settings.get('batch_size', 5))
-                        if batch_size <= 0: batch_size = 1
-                    except ValueError:
-                        batch_size = 5
-
-                    self.log("PIPELINE", f"Resuming job '{job['name']}' in Low VRAM Mode (Batch Size: {batch_size}).")
+                pages_per_round = pm.pages_per_round(settings.get('batch_size'), len(files_to_process))
+                if mode_to_use == pm.PAGE_GROUPS:
+                    batch_size = pages_per_round
+                    self.log("PIPELINE", f"Resuming job '{job['name']}' in {pm.PAGE_GROUPS} mode ({batch_size} pages per run).")
                     num_batches = (len(files_to_process) + batch_size - 1) // batch_size
 
                     for i in range(num_batches):
@@ -2516,8 +2512,10 @@ class TranslatorStudioApp(QMainWindow):
                         if not batch_success:
                             success = False
                             break
-                else:  # High VRAM Mode
-                    self.log("PIPELINE", f"Resuming job '{job['name']}' in High VRAM Mode.")
+                else:  # Page by page, or Stage by stage: one backend run over the whole job
+                    stage_rounds = pages_per_round if mode_to_use == pm.STAGE_BY_STAGE else None
+                    detail = f" ({stage_rounds} pages per round)" if stage_rounds else ""
+                    self.log("PIPELINE", f"Resuming job '{job['name']}' in {mode_to_use} mode{detail}.")
 
                     temp_source_dir = os.path.join(self.temp_dir, "high_vram_processing")
                     if os.path.exists(temp_source_dir): shutil.rmtree(temp_source_dir)
@@ -2530,7 +2528,8 @@ class TranslatorStudioApp(QMainWindow):
 
                     final_config = self._build_final_config_for_job(job_for_run)
                     is_verbose = settings.get("enable_verbose_output", False)
-                    success = self.pipeline.run(job_for_run, final_output_path, final_config, self.log, is_verbose, output_format)
+                    success = self.pipeline.run(job_for_run, final_output_path, final_config, self.log, is_verbose,
+                                                output_format, pages_per_round=stage_rounds)
                     shutil.rmtree(temp_source_dir)
 
                 job['status'] = "Completed" if success else ("Stopped" if self._stopped_by_user else "Failed")

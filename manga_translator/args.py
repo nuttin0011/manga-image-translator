@@ -100,6 +100,10 @@ def general_parser(g_parser):
                         help='Use concurrent mode for batch translation - process each image separately instead of merging into large batches. Helps prevent model output truncation and hallucination.')
     g_parser.add_argument('--disable-memory-optimization', action='store_true',
                         help='Disable automatic memory optimization during processing')
+    g_parser.add_argument('--unload-between-stages', action='store_true',
+                        help='Stage by stage, --batch-size pages per round: free the detection, OCR and inpainting models '
+                             'before translating, and the translator before inpainting, so each stage has the GPU '
+                             'to itself (for a local LLM)')
 
 
 def reparse(arr: list):
