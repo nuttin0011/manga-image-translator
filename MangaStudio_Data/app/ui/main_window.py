@@ -12,6 +12,7 @@ import sys
 import shutil
 import threading
 import copy
+import re
 import time
 import json
 import subprocess
@@ -36,6 +37,19 @@ from app.core.config_loader import ConfigLoader
 from app.core.constants import (
     LANGUAGES, TRANSLATOR_GROUPS, TRANSLATOR_CAPABILITIES, LOG_COLORS
 )
+
+# Settings read at the top level of the job config: by the backend's Config (filter_text,
+# kernel_size, mask_dilation_offset), or by Pipeline.run, which passes the dictionary
+# paths on as --pre-dict / --post-dict.
+TOP_LEVEL_CONFIG_KEYS = frozenset({
+    'filter_text', 'kernel_size', 'mask_dilation_offset', 'pre_dict_path', 'post_dict_path',
+})
+
+
+def filter_text_regex(entries: str) -> str:
+    """The backend's filter regex for the GUI's comma-separated texts, each matched as is, in any case."""
+    parts = [re.escape(part.strip()) for part in entries.split(',') if part.strip()]
+    return '(?i)' + '|'.join(parts) if parts else ''
 
 
 class DynamicHeightListWidget(QListWidget):
@@ -750,6 +764,13 @@ class TranslatorStudioApp(QMainWindow):
                 combo_box.addItems(translators)
             # Set default value
             combo_box.setCurrentText(str(info.get("default")))
+        elif info.get("widget") == "optionmenu_languages":
+            # Every target language; _filter_language_dropdown narrows the list to what
+            # the chosen translator supports.
+            combo_box.addItems([name for name, code in LANGUAGES.items() if code != 'auto'])
+            default_name = next((name for name, code in LANGUAGES.items() if code == info.get("default")), None)
+            if default_name:
+                combo_box.setCurrentText(default_name)
         else:
             combo_box.addItems(values)
             combo_box.setCurrentText(str(info.get("default")))
@@ -1475,8 +1496,8 @@ class TranslatorStudioApp(QMainWindow):
                 # currentTextChanged sends the string name, which is what we need
                 widget.currentTextChanged.connect(self._on_translator_changed)
                 widget.currentTextChanged.connect(self._update_translator_tooltip)
-                # Call it once at the beginning to set the initial tooltip
-                self._update_translator_tooltip(widget.currentText())
+                # Once at the start too: the target languages it supports, and its tooltip
+                self._on_translator_changed(widget.currentText())
         elif isinstance(widget, QCheckBox):
             # For QCheckBox, stateChanged sends the state, which we can ignore with *args
             widget.stateChanged.connect(handler)
@@ -2286,10 +2307,18 @@ class TranslatorStudioApp(QMainWindow):
             if key not in settings: continue
             
             value = settings.get(key)
-            if value == "" or value is None: continue
+            # An empty path box holds the text "None"
+            if value in ("", None, "None"): continue
 
             # Skip font_family, it's handled manually below
             if key == 'font_family':
+                continue
+
+            if key in TOP_LEVEL_CONFIG_KEYS:
+                if key == 'filter_text':
+                    value = filter_text_regex(str(value))
+                    if not value: continue
+                final_config[key] = value
                 continue
 
             group = prop_info.get("group", "")
