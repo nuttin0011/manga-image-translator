@@ -22,6 +22,7 @@ CPU_URL = f'http://{CPU_HOST}/v1'
 CPU_ONLY_ENV = {'CUDA_VISIBLE_DEVICES': '-1', 'HIP_VISIBLE_DEVICES': '-1',
                 'GGML_VK_VISIBLE_DEVICES': '-1', 'OLLAMA_VULKAN': '0'}
 KV_CACHE_GB = 1.0  # rough room a model needs on top of its file: context cache and buffers
+NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0)  # no console window on Windows; the flag exists only there
 DEFAULTS = {
     'llm_server': 'Ollama', 'llm_url': SERVERS['Ollama'], 'llm_model': '', 'llm_device': 'GPU',
     'llm_free_vram': True, 'llm_context_pages': 1, 'llm_timeout': 300, 'llm_max_lines': 20, 'llm_temperature': '',
@@ -258,7 +259,7 @@ class OllamaServer:
         try:
             self.process = subprocess.Popen(
                 [exe, 'serve'], env=self.env(), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0)
+                creationflags=NO_WINDOW)
         except OSError as error:
             log('ERROR', f'Could not start Ollama ({exe}): {error}')
             return False
@@ -278,7 +279,7 @@ class OllamaServer:
             return
         if os.name == 'nt':  # terminate() would leave `ollama runner`, which holds the model in memory
             subprocess.run(['taskkill', '/T', '/F', '/PID', str(process.pid)], capture_output=True,
-                           creationflags=subprocess.CREATE_NO_WINDOW)
+                           creationflags=NO_WINDOW)
         else:
             process.terminate()
         try:
