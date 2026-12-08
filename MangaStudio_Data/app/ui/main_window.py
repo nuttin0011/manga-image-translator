@@ -12,6 +12,7 @@ import sys
 import shutil
 import threading
 import copy
+import html
 import re
 import time
 import json
@@ -675,14 +676,14 @@ class TranslatorStudioApp(QMainWindow):
             main_label = QLabel(label_text)
             label_layout.addWidget(main_label)
 
-            tooltip_text = info.get("tooltip")
-            if tooltip_text:
+            tooltip_text = info.get("tooltip") or ""
+            if tooltip_text or info.get("value_help"):
                 tooltip_icon = QLabel("(?)")
                 tooltip_icon.setStyleSheet("color: #40E0D0;")
                 tooltip_icon.setCursor(Qt.CursorShape.PointingHandCursor)
                 default_val = info.get('default', 'N/A')
                 full_tooltip = f"<b>{label_text}</b><hr>{tooltip_text}<br><i>(Default: {default_val})</i>"
-                tooltip_icon.setToolTip(full_tooltip)
+                tooltip_icon.setToolTip(full_tooltip + self._option_help_html(info))
                 label_layout.addWidget(tooltip_icon)
 
             label_layout.addStretch()
@@ -742,6 +743,7 @@ class TranslatorStudioApp(QMainWindow):
         for val in values:
             button = QPushButton(val)
             button.setCheckable(True)
+            button.setToolTip(info.get("value_help", {}).get(val, ""))
             if val == info.get("default"):
                 button.setChecked(True)
             layout.addWidget(button)
@@ -775,7 +777,40 @@ class TranslatorStudioApp(QMainWindow):
             combo_box.addItems(values)
             combo_box.setCurrentText(str(info.get("default")))
 
+        self._add_option_help(combo_box, info)
         return combo_box
+
+    @staticmethod
+    def _add_option_help(combo_box: QComboBox, info: dict) -> None:
+        """Each item's tooltip, and the box's own for the chosen item, say what the choice is good for."""
+        help_texts = info.get("value_help", {})
+        if not help_texts:
+            return
+        for i in range(combo_box.count()):
+            text = help_texts.get(combo_box.itemText(i))
+            if text:
+                combo_box.setItemData(i, text, Qt.ItemDataRole.ToolTipRole)
+        if info.get("key") == "translator":
+            return  # its box tooltip comes from _update_translator_tooltip, help included
+
+        combo_box.option_help = help_texts
+        combo_box.currentTextChanged.connect(
+            lambda _name, box=combo_box: TranslatorStudioApp._show_chosen_help(box))
+        TranslatorStudioApp._show_chosen_help(combo_box)
+
+    @staticmethod
+    def _show_chosen_help(combo_box: QComboBox) -> None:
+        """The box's own tooltip: what the chosen item is good for (if the box has option help)."""
+        help_texts = getattr(combo_box, "option_help", None)
+        if help_texts is not None:
+            combo_box.setToolTip(help_texts.get(combo_box.currentText(), ""))
+
+    @staticmethod
+    def _option_help_html(info: dict) -> str:
+        """For the (?) tooltip: every choice of the setting and what it is good for."""
+        help_texts = info.get("value_help", {})
+        rows = [f"<b>{html.escape(str(value))}</b>: {html.escape(text)}" for value, text in help_texts.items()]
+        return "<hr>" + "<br>".join(rows) if rows else ""
 
     def _create_checkbox(self, info: dict) -> QCheckBox:
         """Creates a checkbox widget."""
@@ -1107,6 +1142,7 @@ class TranslatorStudioApp(QMainWindow):
         for val in values:
             button = QPushButton(val)
             button.setCheckable(True)
+            button.setToolTip(info.get("value_help", {}).get(val, ""))
             if val == info.get("default"):
                 button.setChecked(True)
 
@@ -1238,6 +1274,9 @@ class TranslatorStudioApp(QMainWindow):
         code_to_name = {v: k for k, v in LANGUAGES.items()}
 
         tooltip_html = f"<b>{translator_name} Capabilities:</b><hr>"
+        help_text = self.config_loader.full_config_data.get('translator', {}).get('value_help', {}).get(translator_name)
+        if help_text:
+            tooltip_html = f"{html.escape(help_text)}<hr>" + tooltip_html
 
         if not capabilities:
             tooltip_html += "No translation is performed."
@@ -1667,6 +1706,10 @@ class TranslatorStudioApp(QMainWindow):
                     widget.setCurrentText(display_name)
             else:
                 widget.setCurrentText(str(value))
+            # Loading a job or profile blocks signals, so the tooltips follow here
+            self._show_chosen_help(widget)
+            if key == "translator":
+                self._update_translator_tooltip(widget.currentText())
         elif isinstance(widget, QCheckBox):
             widget.setChecked(bool(value))
         elif isinstance(widget, QLineEdit):
@@ -3203,6 +3246,7 @@ class TranslatorStudioApp(QMainWindow):
             combo_box.setCurrentText(default_font)
         elif font_names:
             combo_box.setCurrentIndex(0)
+        self._add_option_help(combo_box, info)
             
         return combo_box
     

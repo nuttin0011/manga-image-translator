@@ -14,6 +14,7 @@ class ConfigLoader:
         self.backend_schema = self._load_backend_schema()
         self.ui_map = self._load_ui_map()
         self.tasks_config = self._load_tasks_config() # This line is correct
+        self.option_help = self._load_option_help()
 
         if not self.backend_schema:
             raise RuntimeError("Failed to load backend configuration schema.")
@@ -97,6 +98,22 @@ class ConfigLoader:
             print(f"[ERROR] Tasks config loading failed: {e}")
             return {}
     
+    def _load_option_help(self):
+        """What each choice of a setting is good for, shown in the GUI: {setting: {choice: text}}."""
+        help_path = os.path.join(self.project_base_dir, 'MangaStudio_Data', 'option_help.json')
+        try:
+            with open(help_path, 'r', encoding='utf-8') as f:
+                option_help = json.load(f)
+        except FileNotFoundError:
+            return {}
+        except Exception as e:
+            print(f"[ERROR] Option help loading failed: {e}")
+            return {}
+        if not isinstance(option_help, dict) or not all(isinstance(v, dict) for v in option_help.values()):
+            print("[ERROR] option_help.json must map each setting to {choice: text}; ignoring it.")
+            return {}
+        return option_help
+
     @staticmethod
     def _ref_of(prop):
         """The '$ref' of a schema property, or None.
@@ -162,6 +179,7 @@ class ConfigLoader:
 
             # Use the already parsed factory default
             merged_info['default'] = self.factory_defaults.get(key)
+            merged_info['value_help'] = self.option_help.get(key, {})
 
             # Add enum values (for dropdowns) if they exist
             prop_def = all_properties.get(key)
