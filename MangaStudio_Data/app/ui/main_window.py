@@ -37,6 +37,7 @@ from app.core.pipeline import Pipeline
 from app.core.config_loader import ConfigLoader
 from app.core import processing_mode as pm
 from app.core import local_llm
+from app.core import vram
 from app.ui.llm_card import LocalLlmCard
 from app.core.constants import (
     LANGUAGES, TRANSLATOR_GROUPS, TRANSLATOR_CAPABILITIES, LOG_COLORS
@@ -110,6 +111,7 @@ class TranslatorStudioApp(QMainWindow):
 
     log_signal = Signal(str, str)
     pipeline_finished_signal = Signal()
+    visual_test_finished_signal = Signal()
 
     def __init__(self):
         super().__init__()
@@ -126,6 +128,8 @@ class TranslatorStudioApp(QMainWindow):
         self.history_queue = []
         self.selected_job_id = None
         self.is_running_pipeline = False
+        self._visual_test_running = False  # it and the LLM card's test load models too: one GPU user at a time
+        self._llm_test_running = False
         self._stopped_by_user = False
         self.pipeline_process = None
         self.available_themes = {}
@@ -137,16 +141,13 @@ class TranslatorStudioApp(QMainWindow):
         self.is_panning = False
         self.last_pan_pos = None
         self.temp_dir = os.path.join(self.project_base_dir, "MangaStudio_Data", "temp")
-        self.detected_vram_gb = 0
-        try:
-            import torch
-            if torch.cuda.is_available():
-                # Get total memory in bytes and convert to gigabytes
-                mem_bytes = torch.cuda.get_device_properties(0).total_memory
-                self.detected_vram_gb = mem_bytes / (1024**3)
-                print(f"[INFO] Detected {self.detected_vram_gb:.2f} GB of VRAM.")
-        except Exception as e:
-            print(f"[WARNING] Could not detect VRAM. Automatic mode will default to Safe. Error: {e}")
+        # nvidia-smi, not torch: torch would keep a CUDA context, VRAM a run needs, open for as long as the app runs
+        memory = vram.gpu_memory()
+        self.detected_vram_gb = memory.total_gb if memory else 0
+        if memory:
+            print(f"[INFO] Detected {self.detected_vram_gb:.2f} GB of VRAM.")
+        else:
+            print("[WARNING] Could not detect VRAM (no NVIDIA GPU or nvidia-smi). Automatic mode will default to Safe.")
 
         # --- Pipeline for backend processing (CORRECTED LINE) ---
         temp_dir = os.path.join(self.project_base_dir, "MangaStudio_Data", "temp")
@@ -156,6 +157,7 @@ class TranslatorStudioApp(QMainWindow):
         # Connect custom signals to their slots
         self.log_signal.connect(self._insert_log_text)
         self.pipeline_finished_signal.connect(self._on_pipeline_finished)
+        self.visual_test_finished_signal.connect(self._on_visual_test_finished)
 
     def _initialize_app(self):
         """
@@ -302,7 +304,8 @@ class TranslatorStudioApp(QMainWindow):
         # TODO: The 'translated_view' panel does not correctly display the output image after
         #       the single-image pipeline finishes. The underlying logic in _run_visual_test
         #       and _display_test_result needs to be debugged.
-        # self.main_tabs.addTab(tab_compare, "Visual Compare 👁️") 
+        # self.main_tabs.addTab(tab_compare, "Visual Compare 👁️")
+        self.visual_compare_tab = tab_compare  # hidden, but kept: without an owner Qt deletes it and its Run Test button
         self.main_tabs.addTab(tab_log, "Live Log 📊")
 
         return self.main_tabs
@@ -1611,8 +1614,26 @@ class TranslatorStudioApp(QMainWindow):
                                      self._target_language_name)
         self.llm_card.load(self.current_settings)
         self.llm_card.setting_changed.connect(self._on_llm_setting_changed)
+        self.llm_card.test_running.connect(self._on_llm_test_running)
         self._update_llm_card_visibility()
         return self.llm_card
+
+    def _on_llm_test_running(self, running: bool) -> None:
+        self._llm_test_running = running
+        self._refresh_busy_state()
+
+    def _refresh_busy_state(self) -> None:
+        """GUI thread: one thing loads models at a time; Start, Run Test and the card's Translate follow that."""
+        running = self.is_running_pipeline
+        reason = vram.busy_reason(running, self._visual_test_running, self._llm_test_running)
+        self.start_button.setEnabled(reason is None)
+        self.start_button.setToolTip(reason or '')
+        self.stop_button.setEnabled(running)
+        self.run_test_button.setEnabled(reason is None and bool(self.test_image_path))
+        self.run_test_button.setToolTip(reason or '')
+        card = getattr(self, 'llm_card', None)
+        if card is not None:  # its own test it holds itself
+            card.set_busy(vram.busy_reason(running, self._visual_test_running, False))
 
     def _target_language_name(self) -> str:
         code = self.current_settings.get('target_lang', 'ENG')
@@ -2143,8 +2164,8 @@ class TranslatorStudioApp(QMainWindow):
             # Also create a placeholder in the 'Translated' view to maintain sync
             self.translated_pixmap_item = self.translated_scene.addPixmap(QPixmap())  # Empty pixmap
 
-            # Fit the image to the view and enable the run button
-            self.run_test_button.setEnabled(True)
+            # Fit the image to the view and enable the run button, unless the GPU is busy
+            self._refresh_busy_state()
             QTimer.singleShot(50, self._fit_image_to_view)
 
         except Exception as e:
@@ -2210,14 +2231,34 @@ class TranslatorStudioApp(QMainWindow):
         if not self.test_image_path:
             QMessageBox.warning(self, "No Image", "Please load a test image first.")
             return
+        reason = vram.busy_reason(self.is_running_pipeline, self._visual_test_running, self._llm_test_running)
+        if reason:
+            QMessageBox.information(self, "Busy", reason)
+            return
 
-        # Disable the button to prevent multiple clicks
-        self.run_test_button.setEnabled(False)
+        # Hold Start, this button and the card's Translate until the test is done
+        self._visual_test_running = True
+        self._refresh_busy_state()
         self.run_test_button.setText("Testing...")
 
-        # Run the _run_visual_test method in a new thread
-        thread = threading.Thread(target=self._run_visual_test, daemon=True)
+        thread = threading.Thread(target=self._visual_test_worker, daemon=True)
         thread.start()
+
+    def _visual_test_worker(self) -> None:
+        """Worker thread: whatever happens, the buttons come back."""
+        try:
+            self._run_visual_test()
+        except Exception as error:
+            self.log("ERROR", f"Visual test failed: {error}")
+        finally:
+            self.visual_test_finished_signal.emit()
+
+    def _free_vram_for_job(self, settings: dict) -> None:
+        """Worker thread, before each job and the visual test: free the app's own models, warn about the rest."""
+        memory = vram.free_for_jobs([settings], self.log)
+        if vram.too_little(memory):
+            self.log("WARNING", f"Only {memory.free_gb:.1f} GB of VRAM is free ({memory.used_gb:.1f} GB in use by "
+                                "other programs): the run may be slow or run out of memory.")
 
     def _run_visual_test(self):
         """Prepares and runs the pipeline on the single loaded test image."""
@@ -2239,6 +2280,7 @@ class TranslatorStudioApp(QMainWindow):
 
         # Build the final configuration using our new centralized function
         final_config = self._build_final_config_for_job(test_job)
+        self._free_vram_for_job(test_job['settings'])
 
         # Define temporary and final paths for the output
         source_dir = os.path.dirname(self.test_image_path)
@@ -2280,9 +2322,7 @@ class TranslatorStudioApp(QMainWindow):
             # Clean up the potentially empty output folder on failure
             if os.path.exists(final_output_dir) and not os.listdir(final_output_dir):
                 shutil.rmtree(final_output_dir)
-
-        # Use QTimer to ensure the button is re-enabled on the main thread
-        QTimer.singleShot(0, self._on_visual_test_finished)
+        # _visual_test_worker gives the buttons back through visual_test_finished_signal
 
     def _display_test_result(self, image_path: str):
         """Loads the result image and displays it in the 'Output' view."""
@@ -2304,9 +2344,10 @@ class TranslatorStudioApp(QMainWindow):
             QMessageBox.critical(self, "Error", f"Could not load the result image:\n{e}")
 
     def _on_visual_test_finished(self):
-        """Resets the 'Run Test' button to its normal state."""
-        self.run_test_button.setEnabled(True)
+        """GUI thread: the test's models are gone; Start, Run Test and Translate come back."""
+        self._visual_test_running = False
         self.run_test_button.setText("Run Test")
+        self._refresh_busy_state()
 
     def _create_log_tab(self) -> QWidget:
         """Creates the content for the 'Live Log' tab."""
@@ -2377,12 +2418,34 @@ class TranslatorStudioApp(QMainWindow):
         if not self.job_queue:
             QMessageBox.information(self, "Information", "Please add one or more jobs to the queue first.")
             return
+        reason = vram.busy_reason(False, self._visual_test_running, self._llm_test_running)
+        if reason:
+            QMessageBox.information(self, "Busy", reason)
+            return
+        ready = [job.get('settings', {}) for job in self.job_queue if job.get('status') == 'Ready']
+        if not self._vram_ok_to_start(ready):
+            return
 
         self._stopped_by_user = False
 
         self._toggle_ui_state(True)
+        self._refresh_busy_state()
         thread = threading.Thread(target=self._run_pipeline, daemon=True)
         thread.start()
+
+    def _vram_ok_to_start(self, settings_list: list) -> bool:
+        """GUI thread, at Start: ask first if other programs leave too little VRAM. The run frees the app's own."""
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)  # nvidia-smi takes a moment
+        try:
+            memory = vram.check_before_run(settings_list, self.log)
+        finally:
+            QApplication.restoreOverrideCursor()
+        if not vram.too_little(memory):
+            return True
+        reply = QMessageBox.question(self, "VRAM ไม่พอ", vram.shortage_text(memory) + "\n\nเริ่มเลยไหม?",
+                                     QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                                     QMessageBox.StandardButton.No)
+        return reply == QMessageBox.StandardButton.Yes
 
     def _update_colorize_restore_ui_state(self):
         """Enables or disables the upscale factor widget based on the checkbox."""
@@ -2534,10 +2597,11 @@ class TranslatorStudioApp(QMainWindow):
                 
                 # (The rest of the function remains exactly the same as before)
                 self.log("INFO", f"Found {len(files_to_process)} unprocessed image(s) for job '{job['name']}'.")
+                self._free_vram_for_job(settings)
 
-                success = True
+                success = not self._stopped_by_user  # Stop pressed while models were being freed: no backend run
                 pages_per_round = pm.pages_per_round(settings.get('batch_size'), len(files_to_process))
-                if mode_to_use == pm.PAGE_GROUPS:
+                if success and mode_to_use == pm.PAGE_GROUPS:
                     batch_size = pages_per_round
                     self.log("PIPELINE", f"Resuming job '{job['name']}' in {pm.PAGE_GROUPS} mode ({batch_size} pages per run).")
                     num_batches = (len(files_to_process) + batch_size - 1) // batch_size
@@ -2568,7 +2632,7 @@ class TranslatorStudioApp(QMainWindow):
                         if not batch_success:
                             success = False
                             break
-                else:  # Page by page, or Stage by stage: one backend run over the whole job
+                elif success:  # Page by page, or Stage by stage: one backend run over the whole job
                     stage_rounds = pages_per_round if mode_to_use == pm.STAGE_BY_STAGE else None
                     detail = f" ({stage_rounds} pages per round)" if stage_rounds else ""
                     self.log("PIPELINE", f"Resuming job '{job['name']}' in {mode_to_use} mode{detail}.")
@@ -2652,6 +2716,9 @@ class TranslatorStudioApp(QMainWindow):
                 # Find all widgets of a specific type within the settings area
                 for widget in self.settings_tab_view.findChildren(widget_type):
                     widget.setEnabled(is_enabled)
+        card = getattr(self, 'llm_card', None)
+        if is_enabled and card is not None:
+            card.set_busy(card.busy_reason)  # every button was just turned on; Translate still waits while busy
 
     def _update_progress(self, percent: float, text: str):
         """Thread-safe method to update the progress bar and label."""
@@ -2758,8 +2825,12 @@ class TranslatorStudioApp(QMainWindow):
         self.currently_processing_job_id = None
         self._update_progress(1.0, "Finished!")
         # A brief delay before unlocking allows the progress bar to show "Finished!"
-        QTimer.singleShot(100, lambda: self._toggle_ui_state(False))
+        QTimer.singleShot(100, self._unlock_after_run)
         QTimer.singleShot(2000, lambda: self._update_progress(0, "Ready"))
+
+    def _unlock_after_run(self) -> None:
+        self._toggle_ui_state(False)
+        self._refresh_busy_state()
 
     def closeEvent(self, event):
         """Handles the window close event to save the application state."""

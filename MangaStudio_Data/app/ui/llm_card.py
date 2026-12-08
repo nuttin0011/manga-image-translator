@@ -4,7 +4,7 @@ import os
 import shutil
 import subprocess
 import threading
-from typing import Callable
+from typing import Callable, Optional
 
 from PySide6.QtCore import QLocale, Qt, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
@@ -19,7 +19,9 @@ BUILT_IN_PROMPT = '(built-in prompt)'
 DEFAULT_TEST_LINE = '先輩、待ってください！'
 FALLBACK_PROMPT = ('Translate each numbered line into natural {to_lang}. '
                    'Reply with exactly the same numbered lines and nothing else.')
-OK_COLOR, BAD_COLOR, WAIT_COLOR = '#71d4db', '#e57373', '#a0a0a0'
+OK_COLOR, BAD_COLOR, WAIT_COLOR, BUSY_COLOR = '#71d4db', '#e57373', '#a0a0a0', '#e0a84f'
+START_HINT = ' · กด Check เพื่อเปิด Ollama'
+BUSY_HINT = ' · เปิด Ollama ได้เมื่องานเสร็จ'
 
 
 def _number_box(low: int, high: int) -> QSpinBox:
@@ -41,6 +43,7 @@ class LocalLlmCard(QFrame):
     """Every widget writes one llm_* setting (or gpt_config) through setting_changed."""
 
     setting_changed = Signal(str, object)
+    test_running = Signal(bool)  # a test loads the model: the window holds Start and Run Test meanwhile
     _models_ready = Signal(object, str, int)
     _test_done = Signal(str, bool)
 
@@ -52,6 +55,8 @@ class LocalLlmCard(QFrame):
         self.project_dir = os.path.dirname(os.path.dirname(configs_dir))
         self.models = []
         self._refresh_id = 0  # a slow answer from a server the user has left is ignored
+        self.busy_reason: Optional[str] = None  # set while a job or the visual test uses the GPU
+        self._testing = False
         self.setObjectName('localLlmCard')
         self.setStyleSheet('#localLlmCard { border: 1px solid #3a3a3a; border-radius: 6px; }')
         layout = QVBoxLayout(self)
@@ -187,6 +192,10 @@ class LocalLlmCard(QFrame):
         self.test_button = QPushButton('Translate')
         self.test_button.clicked.connect(self.run_test)
         self._row(layout, 'Test:', self.test_edit, self.test_button, tooltip='ลองแปลหนึ่งบรรทัดก่อนรันทั้งโฟลเดอร์')
+        self.busy_note = _hint('')
+        self.busy_note.setStyleSheet(f'color: {BUSY_COLOR}; font-size: 9pt;')
+        self.busy_note.hide()
+        layout.addWidget(self.busy_note)
         self.test_result = _hint('')
         self.test_result.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         layout.addWidget(self.test_result)
@@ -302,14 +311,16 @@ class LocalLlmCard(QFrame):
             self.model_combo.setCurrentIndex(self.model_combo.findData(chosen))
 
     def refresh(self, start_server: bool) -> None:
-        """Read the server's models in the background; start the app's Ollama first if asked."""
+        """Read the server's models in the background; start the app's Ollama first if asked, unless the GPU is busy."""
         settings = self.values()
+        allowed = start_server and self.busy_reason is None  # a starting Ollama probes the GPU
+        hint = BUSY_HINT if start_server and not allowed else START_HINT
         self._refresh_id += 1
         self._set_status('● กำลังเชื่อมต่อ...', WAIT_COLOR)
-        threading.Thread(target=self._fetch_models, args=(settings, start_server, self._refresh_id),
+        threading.Thread(target=self._fetch_models, args=(settings, allowed, self._refresh_id, hint),
                          daemon=True).start()
 
-    def _fetch_models(self, settings: dict, start_server: bool, refresh_id: int) -> None:
+    def _fetch_models(self, settings: dict, start_server: bool, refresh_id: int, hint: str = START_HINT) -> None:
         """Worker thread: whatever goes wrong comes back as a status, never as a card stuck on 'connecting'."""
         server = None
         try:
@@ -319,7 +330,7 @@ class LocalLlmCard(QFrame):
                 return
             self._models_ready.emit(local_llm.list_models(local_llm.server_url(settings)), '', refresh_id)
         except OSError as error:
-            hint = ' · กด Check เพื่อเปิด Ollama' if server is not None else ''
+            hint = hint if server is not None else ''
             self._models_ready.emit(None, f'ต่อไม่ได้{hint} ({error})', refresh_id)
         except Exception as error:  # a bad URL, an odd answer: show it
             self._models_ready.emit(None, f'ต่อไม่ได้ ({error})', refresh_id)
@@ -398,7 +409,22 @@ class LocalLlmCard(QFrame):
 
     # --- test -------------------------------------------------------------------------------------------------
 
+    def set_busy(self, reason: Optional[str]) -> None:
+        """While a job or the visual test uses the GPU, Translate waits: it would load the LLM beside their models."""
+        self.busy_reason = reason
+        self.busy_note.setText(reason or '')
+        self.busy_note.setVisible(bool(reason))
+        self.test_button.setEnabled(reason is None and not self._testing)
+
+    def _set_testing(self, testing: bool) -> None:
+        self._testing = testing
+        self.test_button.setEnabled(not testing and self.busy_reason is None)
+        self.test_running.emit(testing)
+
     def run_test(self) -> None:
+        if self.busy_reason:
+            self._show_test_result(self.busy_reason, False)
+            return
         settings, text = self.values(), self.test_edit.text().strip()
         if not settings['llm_model'] or not text:
             self._show_test_result('เลือกโมเดล (กด Check) และพิมพ์ข้อความก่อน', False)
@@ -412,8 +438,8 @@ class LocalLlmCard(QFrame):
             return
         prompt = prompt or FALLBACK_PROMPT.replace('{to_lang}', to_lang)
         temperature = self._test_temperature(settings)
-        self.test_button.setEnabled(False)
-        self._show_test_result('กำลังแปล... (ครั้งแรกต้องโหลดโมเดล)', True)  # the button comes back when it is done
+        self._set_testing(True)
+        self._show_test_result('กำลังแปล... (ต้องโหลดโมเดลก่อน)', True)  # the button comes back when it is done
         threading.Thread(target=self._translate, args=(settings, prompt, text, temperature), daemon=True).start()
 
     def _test_temperature(self, settings: dict) -> float:
@@ -425,22 +451,35 @@ class LocalLlmCard(QFrame):
             return local_llm.preset_temperature(self._prompt_path(name)) if name else 0.5
 
     def _translate(self, settings: dict, prompt: str, text: str, temperature: float) -> None:
-        """Worker thread: always answers through _test_done, so the button comes back."""
+        """Worker thread: always answers through _test_done, so the button comes back; frees the model first."""
         try:
-            server = self.servers.for_settings(settings)
-            if server is not None and not server.ensure_running(self.log):
-                self._test_done.emit('เปิด Ollama ไม่ได้ (ดู Log)', False)
-                return
-            reply = local_llm.try_translation(
-                local_llm.server_url(settings), settings['llm_model'], prompt, text,
-                timeout=float(settings['llm_timeout']), temperature=temperature,
-                key=local_llm.api_key(self.project_dir))
-            self._test_done.emit(reply, True)
+            reply, ok = self._test_translation(settings, prompt, text, temperature)
         except Exception as error:
-            self._test_done.emit(f'แปลไม่ได้: {error}', False)
+            reply, ok = f'แปลไม่ได้: {error}', False
+        self._free_after_test(settings)
+        self._test_done.emit(reply, ok)
+
+    def _test_translation(self, settings: dict, prompt: str, text: str, temperature: float) -> tuple:
+        server = self.servers.for_settings(settings)
+        if server is not None and not server.ensure_running(self.log):
+            return 'เปิด Ollama ไม่ได้ (ดู Log)', False
+        reply = local_llm.try_translation(
+            local_llm.server_url(settings), settings['llm_model'], prompt, text,
+            timeout=float(settings['llm_timeout']), temperature=temperature, key=local_llm.api_key(self.project_dir))
+        return reply, True
+
+    def _free_after_test(self, settings: dict) -> None:
+        """Drop the model when the job would free VRAM too, so it does not sit in memory for Ollama's 5 minutes."""
+        s = local_llm.llm_settings(settings)
+        if s['llm_server'] != 'Ollama' or not s['llm_free_vram']:
+            return
+        try:
+            local_llm.free_model(local_llm.ollama_root(local_llm.server_url(s)), str(s['llm_model']))
+        except Exception as error:  # the test answer still counts; the next run frees it anyway
+            self.log('WARNING', f"Could not free {s['llm_model']} from Ollama after the test: {error}")
 
     def _on_test_done(self, text: str, ok: bool) -> None:
-        self.test_button.setEnabled(True)
+        self._set_testing(False)
         self._show_test_result(text, ok)
 
     def _show_test_result(self, text: str, ok: bool) -> None:

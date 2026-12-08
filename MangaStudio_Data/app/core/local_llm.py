@@ -1,6 +1,7 @@
 """Local LLM (Ollama / LM Studio): its server and models, Ollama on the CPU, and the backend's settings."""
 
 import glob
+import http.client
 import json
 import os
 import shutil
@@ -23,6 +24,12 @@ CPU_ONLY_ENV = {'CUDA_VISIBLE_DEVICES': '-1', 'HIP_VISIBLE_DEVICES': '-1',
                 'GGML_VK_VISIBLE_DEVICES': '-1', 'OLLAMA_VULKAN': '0'}
 KV_CACHE_GB = 1.0  # rough room a model needs on top of its file: context cache and buffers
 NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0)  # no console window on Windows; the flag exists only there
+LOCAL_OLLAMA_ROOTS = ('http://localhost:11434', f'http://{CPU_HOST}')  # the Ollama servers on this PC the app uses
+LOCAL_HOSTS = ('localhost', '127.0.0.1')
+UNLOAD_TIMEOUT_S = 30.0
+UNLOAD_WAIT_S = 15.0  # how long a freed model may take to leave memory before a run goes on anyway
+BYTES_PER_GIB = 1024 ** 3  # nvidia-smi's GB, so the two can be subtracted
+HTTP_ERRORS = (OSError, ValueError, http.client.HTTPException)  # a server down, an odd answer, a cut-off body
 DEFAULTS = {
     'llm_server': 'Ollama', 'llm_url': SERVERS['Ollama'], 'llm_model': '', 'llm_device': 'GPU',
     'llm_free_vram': True, 'llm_context_pages': 1, 'llm_timeout': 300, 'llm_max_lines': 20, 'llm_temperature': '',
@@ -218,6 +225,84 @@ def is_up(root: str, timeout: float = 1.0) -> bool:
         return True
     except (OSError, ValueError):
         return False
+
+
+def _model_name(model: dict) -> str:
+    return str(model.get('name') or model.get('model') or '')
+
+
+def loaded_models(root: str, timeout: float = 2.0) -> list:
+    """The models an Ollama server holds in memory now (GET /api/ps); [] when nothing answers there."""
+    try:
+        listing = _get_json(root.rstrip('/') + '/api/ps', timeout)
+    except HTTP_ERRORS:
+        return []
+    models = listing.get('models') if isinstance(listing, dict) else None
+    return [m for m in models or [] if isinstance(m, dict) and _model_name(m)]
+
+
+def unload(root: str, name: str, timeout: float = UNLOAD_TIMEOUT_S) -> None:
+    """Have Ollama drop a model from memory now (keep_alive 0). Only for a loaded one: Ollama would load it first."""
+    request = urllib.request.Request(
+        root.rstrip('/') + '/api/generate', data=json.dumps({'model': name, 'keep_alive': 0}).encode('utf-8'),
+        headers={'Content-Type': 'application/json'})
+    with urllib.request.urlopen(request, timeout=timeout) as response:
+        response.read()
+
+
+def _wait_until_gone(root: str, names: set, wait_s: float = UNLOAD_WAIT_S) -> None:
+    deadline = time.monotonic() + wait_s
+    while time.monotonic() < deadline and names & {_model_name(m) for m in loaded_models(root)}:
+        time.sleep(0.25)
+
+
+def local_roots(settings_list) -> tuple:
+    """The Ollama servers on this PC: the app's two, and any local URL a job names (another port)."""
+    roots = list(LOCAL_OLLAMA_ROOTS)
+    for settings in settings_list:
+        s = llm_settings(settings)
+        if uses_llm(settings) and s['llm_server'] == 'Ollama' and urlsplit(server_url(s)).hostname in LOCAL_HOSTS:
+            roots.append(ollama_root(server_url(s)))
+    return tuple(dict.fromkeys(roots))
+
+
+def _on_gpu(root: str) -> list:
+    return [m for m in loaded_models(root) if m.get('size_vram')]  # the CPU server's models hold RAM only
+
+
+def vram_held_gb(roots: tuple = LOCAL_OLLAMA_ROOTS) -> float:
+    """The VRAM local Ollama servers hold for their models now, in nvidia-smi's GB."""
+    return sum(m['size_vram'] for root in roots for m in _on_gpu(root)) / BYTES_PER_GIB
+
+
+def free_vram(log: Log, roots: tuple = LOCAL_OLLAMA_ROOTS) -> list:
+    """Unload every model a local Ollama holds on the GPU, and wait until they are gone; the names freed."""
+    freed = []
+    for root in roots:
+        freed_here = set()
+        for model in _on_gpu(root):
+            name = _model_name(model)
+            try:
+                unload(root, name)
+            except HTTP_ERRORS as error:
+                log('WARNING', f'Could not free {name} from Ollama at {root}: {error}')
+                continue
+            freed_here.add(name)
+            log('PIPELINE', f'Freed {name} from Ollama ({model["size_vram"] / BYTES_PER_GIB:.1f} GB of VRAM).')
+        if freed_here:  # one that would not unload is still loaded: no point waiting for it
+            _wait_until_gone(root, freed_here)
+        freed.extend(sorted(freed_here))
+    return freed
+
+
+def free_model(root: str, name: str) -> bool:
+    """Unload one model if Ollama holds it (a name without a tag matches name:latest); whether it did."""
+    wanted = {name, f'{name}:latest'}
+    for model in loaded_models(root):
+        if _model_name(model) in wanted:
+            unload(root, _model_name(model))
+            return True
+    return False
 
 
 class OllamaServer:

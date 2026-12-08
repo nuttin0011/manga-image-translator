@@ -4,11 +4,6 @@ import subprocess
 import gc
 import shutil
 
-try:
-    import torch
-except ImportError:
-    torch = None
-
 from app.core import local_llm
 
 
@@ -185,8 +180,9 @@ class Pipeline:
 
         has_failed = False  # Flag to track if we've seen an error message
 
+        process = None  # this run's own; self.process is only what Stop kills
         try:
-            self.process = subprocess.Popen(
+            process = subprocess.Popen(
                 command,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
@@ -194,9 +190,10 @@ class Pipeline:
                 encoding='utf-8',
                 errors='replace',
                 env=my_env,
-                creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0
+                creationflags=local_llm.NO_WINDOW
             )
-            for line in iter(self.process.stdout.readline, ''):
+            self.process = process
+            for line in iter(process.stdout.readline, ''):
                 if self._stopped_by_user:
                     log_callback("WARNING", "User interrupt received, stopping process.")
                     break
@@ -209,7 +206,7 @@ class Pipeline:
                     if stripped_line.startswith("ERROR:") or "Traceback (most recent call last)" in stripped_line:
                         has_failed = True
 
-            return_code = self.process.wait()
+            return_code = process.wait()
 
             if self._stopped_by_user:
                 return False
@@ -222,7 +219,8 @@ class Pipeline:
                 log_callback("ERROR", f"Subprocess execution failed: {e}")
             return False
         finally:
-            self.process = None
+            if self.process is process:
+                self.process = None
 
     def stop(self, log_callback):
         """Stops the currently running subprocess."""
@@ -240,9 +238,4 @@ class Pipeline:
 
     def _cleanup_memory(self, log_callback):
         log_callback("DEBUG", "Performing memory cleanup...")
-        gc.collect()
-        if torch and torch.cuda.is_available():
-            try:
-                torch.cuda.empty_cache()
-            except Exception:
-                pass
+        gc.collect()  # the models live in the backend process, which hands its GPU memory back when it exits
