@@ -22,7 +22,7 @@
     "sakura": "LLM แปลญี่ปุ่น→จีนโดยเฉพาะ · ต้องตั้งเซิร์ฟเวอร์เองแล้วใส่ SAKURA_API_BASE",
     "papago": "ออนไลน์ · Naver Papago ไม่ต้องมีคีย์ · เด่นภาษาเกาหลี",
     "openai": "ออนไลน์ · ChatGPT เข้าใจบริบทดี แปลไทยได้ · ต้องมีคีย์ OPENAI_API_KEY",
-    "custom_openai": "ต่อ LLM ใดก็ได้ที่ใช้ API แบบ OpenAI รวม Ollama หรือ LM Studio ในเครื่อง (ออฟไลน์ได้) · ต้องตั้ง CUSTOM_OPENAI_API_BASE และ CUSTOM_OPENAI_MODEL",
+    "custom_openai": "LLM ในเครื่องผ่าน Ollama หรือ LM Studio (ออฟไลน์ได้) · ตั้งค่าในการ์ด LOCAL LLM ใต้ช่องนี้ · ใช้กับ API แบบ OpenAI ตัวอื่นได้ด้วย (Server = Custom)",
     "original": "ไม่แปล · วางข้อความต้นฉบับกลับลงไป ไว้ทดสอบการลบและการวางตัวอักษร",
     "none": "ไม่แปล · ลบตัวอักษรเดิมแล้วเว้นว่าง ได้หน้าสะอาดไว้ลงคำแปลเอง"
   },

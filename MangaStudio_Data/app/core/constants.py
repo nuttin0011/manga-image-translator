@@ -43,9 +43,12 @@ TRANSLATOR_GROUPS = {
         "sugoi", "m2m100", "m2m100_big", "nllb", "nllb_big", "mbart50",
         "jparacrawl", "jparacrawl_big", "qwen2", "qwen2_big", "offline"
     ],
+    "--- LOCAL LLM (Ollama / LM Studio) ---": [
+        "custom_openai"
+    ],
     "--- API-BASED (Requires Setup) ---": [
         "deepl", "gemini", "deepseek", "groq", "atlascloud", "youdao", "baidu",
-        "caiyun", "sakura", "papago", "openai", "custom_openai"
+        "caiyun", "sakura", "papago", "openai"
     ],
     "--- OTHER ACTIONS ---": [
         "original",

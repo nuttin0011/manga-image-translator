@@ -36,6 +36,8 @@ from PIL import Image
 from app.core.pipeline import Pipeline
 from app.core.config_loader import ConfigLoader
 from app.core import processing_mode as pm
+from app.core import local_llm
+from app.ui.llm_card import LocalLlmCard
 from app.core.constants import (
     LANGUAGES, TRANSLATOR_GROUPS, TRANSLATOR_CAPABILITIES, LOG_COLORS
 )
@@ -443,6 +445,8 @@ class TranslatorStudioApp(QMainWindow):
         for info in standard_settings:
             widget_row = self._create_setting_row(info)
             layout.addWidget(widget_row)
+            if info.get('key') == 'translator':
+                layout.addWidget(self._create_llm_card())
 
         # --- 2. Render the 'Advanced Settings' separator and section ---
         # Only add the separator if there are actually advanced settings for this tab
@@ -1587,6 +1591,8 @@ class TranslatorStudioApp(QMainWindow):
                 new_value = self._get_value_from_widget(key, widget)
             self.current_settings[key] = new_value
             print(f"[Settings] Updated '{key}' to: {new_value}")
+            if key in ('enable_translator_chain', 'translator_chain'):
+                self._update_llm_card_visibility()
 
     def _on_translator_changed(self, translator_name: str):
         """Handles changes in the main translator selection."""
@@ -1596,6 +1602,51 @@ class TranslatorStudioApp(QMainWindow):
 
         # Update the tooltip
         self._update_translator_tooltip(translator_name)
+        self._update_llm_card_visibility()
+
+    def _create_llm_card(self) -> QWidget:
+        """The LOCAL LLM card, shown under Translator Model when the job translates with custom_openai."""
+        configs_dir = os.path.join(self.project_base_dir, "MangaStudio_Data", "gpt_configs")
+        self.llm_card = LocalLlmCard(configs_dir, self.pipeline.llm_servers, self.detected_vram_gb, self.log,
+                                     self._target_language_name)
+        self.llm_card.load(self.current_settings)
+        self.llm_card.setting_changed.connect(self._on_llm_setting_changed)
+        self._update_llm_card_visibility()
+        return self.llm_card
+
+    def _target_language_name(self) -> str:
+        code = self.current_settings.get('target_lang', 'ENG')
+        return next((name for name, lang in LANGUAGES.items() if lang == code), 'English')
+
+    def _on_llm_setting_changed(self, key: str, value) -> None:
+        self.current_settings[key] = value
+        if key == 'gpt_config':  # the same file the advanced GPT Config File box names
+            container = self.setting_widgets.get('gpt_config')
+            entry = container.findChild(QLineEdit) if container else None
+            if entry:
+                entry.setText(value)
+
+    def _update_llm_card_visibility(self) -> None:
+        """Show the card when custom_openai translates, alone or as a chain step; it then owns the prompt box."""
+        card = getattr(self, 'llm_card', None)
+        if card is None:
+            return
+        state = dict(self.current_settings)
+        translator = self.setting_widgets.get('translator')
+        if isinstance(translator, QComboBox):
+            state['translator'] = translator.currentText()
+        chain_box = self.setting_widgets.get('enable_translator_chain')
+        if isinstance(chain_box, QCheckBox):
+            state['enable_translator_chain'] = chain_box.isChecked()
+        if hasattr(self, 'chain_list_widget'):
+            state['translator_chain'] = self._get_translator_chain_string()
+        shown, was_hidden = local_llm.uses_llm(state), card.isHidden()
+        card.setVisible(shown)
+        gpt_config = self.setting_widgets.get('gpt_config')
+        if gpt_config is not None and gpt_config.parentWidget() is not None:
+            gpt_config.parentWidget().setVisible(not shown)
+        if shown and was_hidden:
+            card.refresh(start_server=False)
 
     def _filter_language_dropdown(self, translator_name: str, lang_combo: QComboBox):
         """
@@ -2055,6 +2106,10 @@ class TranslatorStudioApp(QMainWindow):
                 if isinstance(widget, QWidget) and widget.findChild(QSlider):
                     widget.findChild(QSlider).blockSignals(False)
 
+        if getattr(self, 'llm_card', None) is not None:
+            self.llm_card.load(self.current_settings)
+            self._update_llm_card_visibility()
+
     def _get_selected_job_index(self) -> int | None:
         """Finds the index in job_queue for the currently selected job_id."""
         if not self.selected_job_id:
@@ -2204,7 +2259,8 @@ class TranslatorStudioApp(QMainWindow):
             final_output_dir,
             final_config,
             self.log,
-            is_verbose
+            is_verbose,
+            settings=test_job['settings'],
         )
 
         if success:
@@ -2719,6 +2775,7 @@ class TranslatorStudioApp(QMainWindow):
                 return
 
         self._save_app_state()
+        self.pipeline.llm_servers.stop_all()  # an Ollama this app started; the user's own keeps running
         event.accept()
 
     def _load_app_state(self):

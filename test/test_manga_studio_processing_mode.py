@@ -50,7 +50,7 @@ def test_saved_legacy_modes_show_as_the_new_names():
 def run_pipeline(tmp_path, **kwargs):
     pipeline = Pipeline(SimpleNamespace(project_base_dir=str(tmp_path)), 'python', str(tmp_path / 'temp'))
     commands = []
-    pipeline._execute_subprocess = lambda log, command: commands.append(command) or True
+    pipeline._execute_subprocess = lambda log, command, env=None: commands.append(command) or True
     pipeline._cleanup_memory = lambda log: None
     job = {'id': 'j1', 'source_path': str(tmp_path / 'in'), 'settings': {'processing_device': 'NVIDIA GPU'}}
     assert pipeline.run(job, str(tmp_path / 'out'), {'translator': {}}, lambda *args: None, **kwargs)

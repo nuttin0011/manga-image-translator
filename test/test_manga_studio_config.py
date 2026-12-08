@@ -107,7 +107,7 @@ def test_filter_text_entries_become_one_literal_regex(studio_app_class, entries,
 def test_pipeline_passes_the_dictionaries_to_the_backend(tmp_path):
     pipeline = Pipeline(SimpleNamespace(project_base_dir=str(tmp_path)), 'python', str(tmp_path / 'temp'))
     commands = []
-    pipeline._execute_subprocess = lambda log, command: commands.append(command) or True
+    pipeline._execute_subprocess = lambda log, command, env=None: commands.append(command) or True
     pipeline._cleanup_memory = lambda log: None
     job = {'id': 'j1', 'source_path': str(tmp_path / 'in'), 'settings': {'processing_device': 'CPU'}}
     config = {'pre_dict_path': 'dicts/pre.txt', 'post_dict_path': 'dicts/post.txt', 'kernel_size': '5', 'translator': {}}
@@ -125,7 +125,7 @@ def test_pipeline_passes_the_dictionaries_to_the_backend(tmp_path):
 def test_pipeline_leaves_out_a_kernel_size_the_backend_cannot_use(tmp_path, kernel_size):
     pipeline = Pipeline(SimpleNamespace(project_base_dir=str(tmp_path)), 'python', str(tmp_path / 'temp'))
     commands, logs = [], []
-    pipeline._execute_subprocess = lambda log, command: commands.append(command) or True
+    pipeline._execute_subprocess = lambda log, command, env=None: commands.append(command) or True
     pipeline._cleanup_memory = lambda log: None
     job = {'id': 'j1', 'source_path': str(tmp_path / 'in'), 'settings': {}}
 

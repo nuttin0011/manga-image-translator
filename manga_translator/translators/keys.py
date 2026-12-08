@@ -53,6 +53,10 @@ CUSTOM_OPENAI_API_KEY = os.getenv('CUSTOM_OPENAI_API_KEY', 'ollama') # Unsed for
 CUSTOM_OPENAI_API_BASE = os.getenv('CUSTOM_OPENAI_API_BASE', 'http://localhost:11434/v1') # Use OLLAMA_HOST env to change binding IP and Port.
 CUSTOM_OPENAI_MODEL = os.getenv('CUSTOM_OPENAI_MODEL', '') # e.g "qwen2.5:7b". Make sure to pull and run it before use.
 CUSTOM_OPENAI_MODEL_CONF = os.getenv('CUSTOM_OPENAI_MODEL_CONF', '') # e.g "qwen2".
+CUSTOM_OPENAI_TIMEOUT = os.getenv('CUSTOM_OPENAI_TIMEOUT', '')  # seconds to wait for an answer before retrying (empty: 40)
+CUSTOM_OPENAI_MAX_LINES = os.getenv('CUSTOM_OPENAI_MAX_LINES', '')  # most lines per request (empty: no limit)
+CUSTOM_OPENAI_TEMPERATURE = os.getenv('CUSTOM_OPENAI_TEMPERATURE', '')  # overrides the gpt_config temperature
+CUSTOM_OPENAI_UNLOAD = os.getenv('CUSTOM_OPENAI_UNLOAD', '')  # 1: free the model from an Ollama server after translating
 
 # API Route
 API_ROUTE_API_KEY = os.getenv('API_ROUTE_API_KEY', '')

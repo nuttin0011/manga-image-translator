@@ -35,6 +35,7 @@ from .mask_refinement import dispatch as dispatch_mask_refinement
 from .inpainting import dispatch as dispatch_inpainting, prepare as prepare_inpainting, unload as unload_inpainting
 from .translators import (
     dispatch as dispatch_translation,
+    get_translator,
     prepare as prepare_translation,
     unload as unload_translation,
 )
@@ -1171,6 +1172,7 @@ class MangaTranslator:
                 return await translator._translate(ctx.from_lang, config.translator.target_lang, texts)
 
 
+        self._give_llm_prev_context(config)
         return await dispatch_translation(
             config.translator.translator_gen,
             texts,
@@ -1179,6 +1181,15 @@ class MangaTranslator:
             ctx,
             'cpu' if self._gpu_limited_memory else self.device
         )
+
+    def _give_llm_prev_context(self, config: Config) -> None:
+        """custom_openai: send the last context_size pages' translations along, as chatgpt does."""
+        if config.translator.translator != Translator.custom_openai or self.context_size <= 0:
+            return
+        prev_ctx = self._build_prev_context()
+        get_translator(Translator.custom_openai).set_prev_context(prev_ctx)
+        if prev_ctx:
+            logger.info(f'Carrying {prev_ctx.count("<|")} sentences of earlier pages to the LLM as context')
 
     async def _run_text_translation(self, config: Config, ctx: Context):
         # 检查text_regions是否为None或空
@@ -2404,6 +2415,7 @@ class MangaTranslator:
 
         else:
             # 使用通用翻译调度器
+            self._give_llm_prev_context(config)
             return await dispatch_translation(
                 config.translator.translator_gen,
                 texts,

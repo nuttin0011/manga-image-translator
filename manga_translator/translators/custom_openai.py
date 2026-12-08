@@ -9,9 +9,28 @@ except ImportError:
     openai = None
 import asyncio
 import time
-from typing import List
+from typing import Iterator, List, Optional, Tuple
+
+import httpx
+
 from .common import CommonTranslator, VALID_LANGUAGES
-from .keys import CUSTOM_OPENAI_API_KEY, CUSTOM_OPENAI_API_BASE, CUSTOM_OPENAI_MODEL, CUSTOM_OPENAI_MODEL_CONF
+from .keys import (CUSTOM_OPENAI_API_KEY, CUSTOM_OPENAI_API_BASE, CUSTOM_OPENAI_MODEL, CUSTOM_OPENAI_MODEL_CONF,
+                   CUSTOM_OPENAI_MAX_LINES, CUSTOM_OPENAI_TEMPERATURE, CUSTOM_OPENAI_TIMEOUT, CUSTOM_OPENAI_UNLOAD)
+
+
+def _env_number(text, kind, minimum):
+    """An env setting as a number, or None when it is empty, not a number, or below minimum."""
+    try:
+        value = kind(str(text).strip())
+    except (TypeError, ValueError):
+        return None
+    return value if value >= minimum else None
+
+
+def ollama_root(base_url: str) -> str:
+    """http://host:11434/v1/ -> http://host:11434, where Ollama's own API lives."""
+    root = str(base_url).rstrip('/')
+    return root[:-3] if root.endswith('/v1') else root
 
 
 class CustomOpenAiTranslator(ConfigGPT, CommonTranslator):
@@ -45,6 +64,21 @@ class CustomOpenAiTranslator(ConfigGPT, CommonTranslator):
         self.client.base_url = api_base or CUSTOM_OPENAI_API_BASE
         self.token_count = 0
         self.token_count_last = 0
+        self._TIMEOUT = _env_number(CUSTOM_OPENAI_TIMEOUT, float, 1) or type(self)._TIMEOUT
+        self.max_lines = _env_number(CUSTOM_OPENAI_MAX_LINES, int, 1)  # None: no limit
+        self.temperature_override = _env_number(CUSTOM_OPENAI_TEMPERATURE, float, 0)
+        self.unload_after_translating = CUSTOM_OPENAI_UNLOAD.strip().lower() in ('1', 'true', 'yes')
+        self.prev_context = ''
+
+    @property
+    def temperature(self) -> float:
+        if self.temperature_override is not None:
+            return self.temperature_override
+        return ConfigGPT.temperature.fget(self)
+
+    def set_prev_context(self, text: str = '') -> None:
+        """Earlier pages' translations, sent along so names and tone stay the same (--context-size)."""
+        self.prev_context = text or ''
 
     def parse_args(self, args: TranslatorConfig):
         self.config = args.chatgpt_config
@@ -68,35 +102,29 @@ class CustomOpenAiTranslator(ConfigGPT, CommonTranslator):
         
         return extracted_text.strip() if extracted_text else None
 
-    def _assemble_prompts(self, from_lang: str, to_lang: str, queries: List[str]):
-        prompt = ''
-
-        if self._INCLUDE_TEMPLATE:
-            prompt += self.prompt_template.format(to_lang=to_lang)
-
-        if self._RETURN_PROMPT:
-            prompt += '\nOriginal:'
-
-        i_offset = 0
+    def _request_spans(self, queries: List[str]) -> Iterator[Tuple[int, int]]:
+        """(start, end) of each request: at most max_lines lines and about _MAX_TOKENS characters."""
+        start, chars = 0, 0
         for i, query in enumerate(queries):
-            prompt += f'\n<|{i + 1 - i_offset}|>{query}'
+            full = bool(self.max_lines and i - start >= self.max_lines) or chars + len(query) > self._MAX_TOKENS
+            if i > start and full:
+                yield start, i
+                start, chars = i, 0
+            chars += len(query)
+        if start < len(queries):
+            yield start, len(queries)
 
-            # If prompt is growing too large and there's still a lot of text left
-            # split off the rest of the queries into new prompts.
-            # 1 token = ~4 characters according to https://platform.openai.com/tokenizer
-            # TODO: potentially add summarizations from special requests as context information
-            if self._MAX_TOKENS * 2 and len(''.join(queries[i + 1:])) > self._MAX_TOKENS:
-                if self._RETURN_PROMPT:
-                    prompt += '\n<|1|>'
-                yield prompt.lstrip(), i + 1 - i_offset
-                prompt = self.prompt_template.format(to_lang=to_lang)
-                # Restart counting at 1
-                i_offset = i + 1
-
-        if self._RETURN_PROMPT:
-            prompt += '\n<|1|>'
-
-        yield prompt.lstrip(), len(queries) - i_offset
+    def _assemble_prompts(self, from_lang: str, to_lang: str, queries: List[str]):
+        # Every request is numbered from 1 and built the same way
+        for start, end in self._request_spans(queries):
+            prompt = self.prompt_template.format(to_lang=to_lang) if self._INCLUDE_TEMPLATE else ''
+            if self._RETURN_PROMPT:
+                prompt += '\nOriginal:'
+            for i, query in enumerate(queries[start:end]):
+                prompt += f'\n<|{i + 1}|>{query}'
+            if self._RETURN_PROMPT:
+                prompt += '\n<|1|>'
+            yield prompt.lstrip(), end - start
 
     def _format_prompt_log(self, to_lang: str, prompt: str) -> str:
         if to_lang in self.chat_sample:
@@ -136,7 +164,8 @@ class CustomOpenAiTranslator(ConfigGPT, CommonTranslator):
                     if time.time() - started > self._TIMEOUT + (timeout_attempt * self._TIMEOUT / 2):
                         # Server takes too long to respond
                         if timeout_attempt >= self._TIMEOUT_RETRY_ATTEMPTS:
-                            raise Exception('ollama servers did not respond quickly enough.')
+                            raise Exception(f'The LLM server did not answer within {self._TIMEOUT:.0f} s, '
+                                            f'{timeout_attempt + 1} tries; raise the request timeout.')
                         timeout_attempt += 1
                         self.logger.warning(f'Restarting request due to timeout. Attempt: {timeout_attempt}')
                         request_task.cancel()
@@ -211,11 +240,34 @@ class CustomOpenAiTranslator(ConfigGPT, CommonTranslator):
         self.logger.debug(translations)
         if self.token_count_last:
             self.logger.info(f'Used {self.token_count_last} tokens (Total: {self.token_count})')
+        if self.unload_after_translating:
+            await self.unload()
 
         return translations
 
+    async def unload(self, device: Optional[str] = None) -> None:
+        """With CUSTOM_OPENAI_UNLOAD, free the model from an Ollama server now, so inpainting gets the GPU."""
+        if not self.unload_after_translating:
+            return
+        model = self.model or CUSTOM_OPENAI_MODEL
+        names = {model, model if ':' in model else f'{model}:latest'}  # Ollama lists 'qwen2.5' as 'qwen2.5:latest'
+        root = ollama_root(self.client.base_url)
+        try:
+            async with httpx.AsyncClient(timeout=15) as client:
+                running = (await client.get(f'{root}/api/ps')).raise_for_status().json().get('models', [])
+                if not any(names & {m.get('name'), m.get('model')} for m in running):
+                    return  # asking Ollama to unload a model it does not hold would load it first
+                (await client.post(f'{root}/api/generate', json={'model': model, 'keep_alive': 0})).raise_for_status()
+            self.logger.info(f'Freed {model} from the LLM server')
+        except Exception as e:
+            self.unload_after_translating = False  # once is enough: LM Studio and others cannot do it
+            self.logger.warning(f'Could not free {model} from {root} (only Ollama supports this); '
+                                f'not trying again this run: {e}')
+
     async def _request_translation(self, to_lang: str, prompt: str) -> str:
         messages = [{'role': 'system', 'content': self.chat_system_template.format(to_lang=to_lang)}]
+        if self.prev_context:
+            messages.append({'role': 'system', 'content': self.prev_context})
 
         # Add chat samples if available
         lang_chat_samples = self.get_chat_sample(to_lang)

@@ -9,6 +9,8 @@ try:
 except ImportError:
     torch = None
 
+from app.core import local_llm
+
 
 class Pipeline:
     """Handles the execution of the backend translation process."""
@@ -21,6 +23,32 @@ class Pipeline:
         os.makedirs(self.temp_dir, exist_ok=True)
         self.process = None
         self._stopped_by_user = False
+        self.llm_servers = local_llm.Servers()
+
+    def _resolve_gpt_config(self, config_dict, log_callback):
+        """The prompt file as a full path: the backend opens it from its own working folder."""
+        translator = config_dict.get('translator') or {}
+        name = translator.get('gpt_config')
+        if not name or os.path.isabs(name):
+            return
+        for folder in (os.path.join(self.app.project_base_dir, "MangaStudio_Data", "gpt_configs"),
+                       self.app.project_base_dir):
+            path = os.path.join(folder, name)
+            if os.path.isfile(path):
+                translator['gpt_config'] = path
+                return
+        log_callback("WARNING", f"Prompt file '{name}' is not in MangaStudio_Data/gpt_configs; "
+                                f"the translator's built-in prompt is used.")
+        translator.pop('gpt_config')
+
+    def _llm_args(self, settings, command, log_callback):
+        """Start the local LLM server a job needs; its settings go to the backend as variables."""
+        if not self.llm_servers.prepare(settings, log_callback):
+            return None
+        pages = local_llm.context_pages(settings)
+        if pages:
+            command.extend(["--context-size", str(pages)])
+        return local_llm.backend_env(settings)
 
     @staticmethod
     def _kernel_size_arg(value, log_callback):
@@ -53,6 +81,7 @@ class Pipeline:
             pre_dict_path = config_dict.pop('pre_dict_path', None)
             post_dict_path = config_dict.pop('post_dict_path', None)
             kernel_size = self._kernel_size_arg(config_dict.pop('kernel_size', None), log_callback)
+            self._resolve_gpt_config(config_dict, log_callback)
 
             config_path = os.path.join(self.temp_dir, f"temp_config_job_{job['id']}.json")
             with open(config_path, 'w', encoding='utf-8') as f:
@@ -79,8 +108,11 @@ class Pipeline:
                 command.append("--use-gpu")
             if pages_per_round:
                 command.extend(["--batch-size", str(pages_per_round), "--unload-between-stages"])
+            llm_env = self._llm_args(job['settings'], command, log_callback)
+            if llm_env is None:
+                return False
 
-            return self._execute_subprocess(log_callback, command)
+            return self._execute_subprocess(log_callback, command, env=llm_env)
         except Exception as e:
             log_callback("ERROR", f"Critical error preparing job: {e}")
             return False
@@ -90,8 +122,9 @@ class Pipeline:
                 except: pass
             self._cleanup_memory(log_callback)
 
-    def run_single_image_test(self, test_image_path, output_path, config_dict, log_callback, is_verbose=False):
-        """Runs the pipeline for a single test image using a provided config."""
+    def run_single_image_test(self, test_image_path, output_path, config_dict, log_callback, is_verbose=False,
+                              settings=None):
+        """Runs the pipeline for a single test image using a provided config (settings: for the local LLM)."""
         log_callback("PIPELINE", f"Starting visual test for: {os.path.basename(test_image_path)}")
         self._stopped_by_user = False
 
@@ -106,6 +139,7 @@ class Pipeline:
             shutil.copy(test_image_path, temp_input_dir)
 
             output_format = config_dict.pop('output_format_cli', None)
+            self._resolve_gpt_config(config_dict, log_callback)
 
             config_path = os.path.join(self.temp_dir, "temp_config_visual_test.json")
             with open(config_path, 'w', encoding='utf-8') as f:
@@ -121,8 +155,11 @@ class Pipeline:
 
             if config_dict.get('processing_device') == 'NVIDIA GPU':
                 command.append("--use-gpu")
+            llm_env = self._llm_args(settings or {}, command, log_callback)
+            if llm_env is None:
+                return False
 
-            return self._execute_subprocess(log_callback, command)
+            return self._execute_subprocess(log_callback, command, env=llm_env)
         except Exception as e:
             log_callback("ERROR", f"Visual test preparation failed: {e}")
             return False
@@ -136,13 +173,14 @@ class Pipeline:
                     pass
             self._cleanup_memory(log_callback)
 
-    def _execute_subprocess(self, log_callback, command):
+    def _execute_subprocess(self, log_callback, command, env=None):
         """
         Executes the given command, now also checks the output stream for error keywords
-        to determine the true success of the operation.
+        to determine the true success of the operation. env: extra variables for the backend.
         """
         log_callback("DEBUG", f"Executing: {' '.join(command)}")
         my_env = os.environ.copy()
+        my_env.update(env or {})
         my_env["PYTHONUTF8"] = "1"
 
         has_failed = False  # Flag to track if we've seen an error message
