@@ -1,0 +1,279 @@
+<!doctype html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MangaStudio mockup: LLM mode (Translate / Refine)</title>
+<!--
+  Mockup of MangaStudio's General Translator tab with the proposed LLM mode.
+  Translate: the LLM translates what it gets. Refine: the LLM gets the source and the
+  previous chain step's draft, and polishes the draft in the same language.
+  Self-contained: open it in a browser; nothing loads from the network.
+-->
+<style>
+body{margin:0;background:#1b1b1b}
+.ms{min-height:100vh;box-sizing:border-box;padding:20px;color:#e6e6e6;font-family:'Segoe UI','Leelawadee UI','Yu Gothic UI',Tahoma,sans-serif;font-size:15px}
+.ms .wrap{max-width:1280px;margin:0 auto}
+.ms select,.ms input{box-sizing:border-box;height:36px;background:#2a2a2a;border:1px solid #3c3c3c;border-radius:4px;color:#e6e6e6;font:inherit;padding:0 10px;min-width:0}
+.ms select:disabled{color:#8f8f8f;background:#262626;border-color:#333}
+.ms input[type=checkbox]{width:22px;height:22px;margin:0;accent-color:#6dd3d8}
+.ms button{box-sizing:border-box;font:inherit;color:#e6e6e6;background:#262626;border:1px solid #3a3a3a;border-radius:4px;min-height:36px;padding:0 16px;cursor:pointer}
+.ms button:hover{border-color:#5a5a5a}
+.ms button:disabled{color:#8f8f8f;cursor:default}
+.ms button:focus-visible,.ms select:focus-visible,.ms input:focus-visible{outline:2px solid #6dd3d8;outline-offset:1px}
+.ms .tg.on{background:#6dd3d8;color:#0f2a2c;border-color:#6dd3d8;font-weight:600}
+.ms .grow{flex:1 1 140px}
+.ms .row{display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;min-height:40px}
+.ms .row.slim{min-height:0;align-items:flex-start}
+.ms .lbl{flex:0 1 32%;min-width:190px}
+.ms .ctl{flex:1 1 340px;display:flex;flex-wrap:wrap;gap:8px;align-items:center;min-width:0}
+.ms .ctl.col{flex-direction:column;align-items:stretch;gap:10px}
+.ms .hint{font-size:13px;color:#a0a0a0;line-height:1.5}
+.ms .q{color:#4ec9d4}
+.ms .new{font-size:11px;font-weight:700;letter-spacing:.06em;color:#c7b6ff;background:#2e2747;border:1px solid #4a3f72;border-radius:999px;padding:1px 8px;margin-left:8px;vertical-align:2px}
+.ms .chip{display:inline-flex;align-items:center;height:28px;padding:0 10px;border-radius:999px;border:1px solid #3c3c3c;background:#2a2a2a;font-size:13px;white-space:nowrap}
+.ms .chip.draft{color:#cfd8dc;background:#2f3a40;border-color:#46545c;font-weight:600}
+.ms .chip.llm{color:#0f2a2c;background:#6dd3d8;border-color:#6dd3d8;font-weight:600}
+.ms .tabs{display:flex;flex-wrap:wrap;gap:2px}
+.ms .tabs.inner{margin:0 -16px 10px;padding:8px 16px 0;border-bottom:1px solid #3a3a3a;background:#1d1d1d}
+.ms .tab{border-radius:4px 4px 0 0;background:transparent;border-color:transparent;color:#bdbdbd}
+.ms .tab.active{background:#202020;border-color:#3a3a3a;border-bottom-color:#202020;color:#e6e6e6}
+.ms .panel{background:#202020;border:1px solid #3a3a3a;margin-top:-1px;padding:0 16px 24px;display:flex;flex-direction:column;gap:6px}
+.ms .card{border:1px solid #3a3a3a;border-radius:6px;background:#222;padding:14px 16px 18px;display:flex;flex-direction:column;gap:6px;margin:8px 0}
+.ms .card-head{display:flex;flex-wrap:wrap;align-items:center;gap:12px;min-height:40px}
+.ms .divider{border-top:1px solid #333;margin:8px 0 4px}
+.ms .hidden-card{border:1px dashed #3a3a3a;border-radius:6px;padding:14px 16px;margin:8px 0}
+.ms .box{border-radius:6px;padding:12px 14px;font-size:14px;display:flex;gap:10px;align-items:flex-start}
+.ms .box.ok{border:1px solid #2f5d60;background:#1c2829;flex-direction:column}
+.ms .box.warn{border:1px solid #6b5326;background:#2a2418}
+.ms .box.info{border:1px solid #3a4550;background:#222a31;color:#c9d4dd}
+.ms .box.warn b{display:block;color:#f5c77e}
+.ms .box.warn span{color:#d9c7a3}
+.ms .flow{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.ms .steps{border:1px solid #333;background:#262626;border-radius:4px;padding:8px 16px;display:flex;flex-direction:column;gap:6px}
+.ms .badge-slot{width:88px;display:flex}
+.ms .section{margin-top:22px;padding-bottom:6px;border-bottom:1px solid #3a3a3a;font-weight:700;letter-spacing:.02em}
+.ms .about{max-width:1280px;margin:0 auto 14px;font-size:13px;color:#a0a0a0;line-height:1.6}
+</style>
+</head>
+<body>
+<div class="ms">
+<p class="about">Mockup · ยังไม่ใช่ของจริง · ลองกด: สลับ LLM mode · ปิด Enable Translator Chain ·
+เปลี่ยนภาษาขั้นที่ 2 เป็น Thai · สลับตัวแปลขั้นที่ 1 กับ 2 · เปลี่ยน Prompt แล้วสลับโหมดไปกลับ</p>
+<div class="wrap" id="app"></div>
+</div>
+<script>
+'use strict';
+
+const LLM = 'custom_openai';
+const TRANSLATORS = ['sugoi', LLM, 'nllb', 'm2m100', 'google'];
+const LANGUAGES = ['English', 'Thai', 'Japanese'];
+const PROMPTS = {
+  translate: ['(built-in prompt)', 'manga-ja-en.yaml', 'manga-ja-th.yaml', 'my_cool_prompt.yaml'],
+  refine: ['refine-ja-en.yaml', '(built-in refine prompt)'],
+};
+const SAMPLE_RESULT = { translate: 'Senpai, please wait!', refine: 'Senpai, wait up!' };
+const Q = ' <span class="q">(?)</span>';
+const ARROW = '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="#7a8a8b" stroke-width="1.6" aria-hidden="true"><path d="M3 8h9M9 4.5 12.5 8 9 11.5"/></svg>';
+const CHECK = '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="#6dd3d8" stroke-width="2" aria-hidden="true" style="flex:none;margin-top:3px"><path d="M3 8.5 6.5 12 13 4.5"/></svg>';
+const WARN = '<svg width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="#f0b45a" stroke-width="1.6" aria-hidden="true" style="flex:none;margin-top:2px"><path d="M8 2 15 14H1Z"/><path d="M8 6.5v3.5M8 12v.01"/></svg>';
+const CHEVRON = '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="#e6e6e6" stroke-width="1.8" aria-hidden="true"><path d="M6 3.5 10.5 8 6 12.5"/></svg>';
+
+let state = {
+  mode: 'refine', chainOn: true, main: 'sugoi', target: 'English',
+  s1: 'sugoi', l1: 'English', s2: LLM, l2: 'English',
+  promptTranslate: PROMPTS.translate[0], promptRefine: PROMPTS.refine[0],
+  testSource: '先輩、待ってください！', testDraft: 'Senior, please wait!', tested: false,
+};
+
+const app = document.getElementById('app');
+
+function esc(text) {
+  return String(text).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+}
+
+/** What the settings mean: which step is the LLM, what feeds it, and whether Refine can run. */
+function derive(s) {
+  const steps = s.chainOn ? [{ tr: s.s1, lang: s.l1 }, { tr: s.s2, lang: s.l2 }] : [{ tr: s.main, lang: s.target }];
+  const li = steps.findIndex((step) => step.tr === LLM);
+  const refine = s.mode === 'refine';
+  const prev = li > 0 ? steps[li - 1] : null;
+  const llm = li >= 0 ? steps[li] : null;
+  const langErr = Boolean(refine && prev && prev.lang !== llm.lang);
+  return {
+    s, refine, li, prev, llm, langErr,
+    ok: Boolean(refine && prev && !langErr),
+    noDraft: Boolean(refine && llm && !prev),
+    sameLangTip: Boolean(!refine && prev && prev.lang === llm.lang),
+    outLang: llm ? llm.lang : s.target,
+  };
+}
+
+function select(key, list, value, label, disabled, cls = '') {
+  const opts = list.map((v) => `<option value="${esc(v)}"${v === value ? ' selected' : ''}>${esc(v)}</option>`).join('');
+  return `<select aria-label="${esc(label)}" data-key="${key}" class="${cls}"${disabled ? ' disabled' : ''}>${opts}</select>`;
+}
+
+function row(label, controls) {
+  return `<div class="row"><div class="lbl">${label}</div><div class="ctl">${controls}</div></div>`;
+}
+
+function under(content) {
+  return `<div class="row slim"><div class="lbl"></div><div class="ctl col">${content}</div></div>`;
+}
+
+function toggle(label, isOn, act) {
+  const actAttr = act ? ` data-act="${act}"` : '';
+  return `<button type="button" class="tg grow${isOn ? ' on' : ''}" aria-pressed="${isOn}"${actAttr}>${label}</button>`;
+}
+
+function viewTabs() {
+  const inner = ['General Translator', 'Detector OCR', 'Image Inpainter', 'Render Output', 'Extra Settings', 'Tasks']
+    .map((t, i) => `<button type="button" class="tab${i === 0 ? ' active' : ''}">${t}</button>`).join('');
+  return { outer: '<div class="tabs"><button type="button" class="tab active">Configuration</button>'
+    + '<button type="button" class="tab">Live Log</button></div>', inner: `<div class="tabs inner">${inner}</div>` };
+}
+
+function viewTop({ s }) {
+  return row(`Processing Device:${Q}`, toggle('CPU', false) + toggle('NVIDIA GPU', false))
+    + row(`Target Language:${Q}`, select('target', LANGUAGES, s.target, 'Target Language', s.chainOn, 'grow'))
+    + row(`Translator Model:${Q}`, select('main', TRANSLATORS, s.main, 'Translator Model', s.chainOn, 'grow'));
+}
+
+function cardConnection() {
+  return '<div class="card-head"><div style="flex:1;font-weight:700;font-size:16px;color:#4ec9d4">LOCAL LLM</div>'
+    + '<div style="font-size:14px;color:#4ec9d4">● เชื่อมต่อแล้ว · Ollama · 1 โมเดล</div><button type="button">Check</button></div>'
+    + row('Server:', toggle('Ollama', true) + toggle('LM Studio', false) + toggle('Custom', false))
+    + row('Server URL:', '<input type="text" aria-label="Server URL" value="http://localhost:11434/v1" style="flex:1">')
+    + row('Model:', '<select aria-label="Model" style="flex:1 1 260px"><option>qwen2.5:7b · 4.7 GB</option></select><button type="button">Refresh</button>')
+    + '<div class="hint">ต้องใช้ ~5.7 GB · การ์ดจอ 8 GB · ลงการ์ดจอได้ทั้งตัว</div>'
+    + row('Run LLM on:', toggle('GPU', true) + toggle('CPU (เล่นเกมไปด้วย)', false))
+    + row('Free VRAM:', '<input id="freevram" type="checkbox" checked><label for="freevram">ปลด LLM ออกจากหน่วยความจำทันทีเมื่อแปลเสร็จ</label>');
+}
+
+function statusBox(v) {
+  const draftBy = v.prev ? esc(v.prev.tr) : '';
+  if (v.ok) {
+    return `<div class="box ok"><div class="flow"><span class="chip">ต้นฉบับ 日本語</span>${ARROW}`
+      + `<span class="chip draft">${draftBy} · ร่าง</span>${ARROW}<span class="chip llm">${LLM} · ขัดเกลา</span>${ARROW}`
+      + `<span class="chip">${esc(v.outLang)}</span></div><div style="display:flex;gap:8px;color:#a8e3e7">${CHECK}`
+      + `<div>พร้อม · LLM ได้ทั้งต้นฉบับและร่างจาก ${draftBy} แล้วตอบเป็น ${esc(v.outLang)} ภาษาเดียว</div></div></div>`;
+  }
+  if (v.noDraft) {
+    return `<div class="box warn">${WARN}<div><b>โหมดขัดเกลาต้องมีตัวแปลก่อน ${LLM}</b>`
+      + '<span>เปิด Translator Chain แล้วใส่ตัวแปลร่าง เช่น sugoi เป็นขั้นแรก · งานจะยังไม่เริ่มจนกว่าจะแก้</span></div></div>';
+  }
+  if (v.langErr) {
+    const prevLang = esc(v.prev.lang);
+    return `<div class="box warn">${WARN}<div><b>ขัดเกลาต้องใช้ภาษาเดียวกับขั้นก่อนหน้า</b>`
+      + `<span>${draftBy} แปลเป็น ${prevLang} แต่ LLM ตั้งเป็น ${esc(v.llm.lang)} ซึ่งคือการแปล · `
+      + `ใช้โหมด Translate หรือเปลี่ยนเป็น ${prevLang} · งานจะยังไม่เริ่มจนกว่าจะแก้</span></div></div>`;
+  }
+  if (v.sameLangTip) {
+    return `<div class="box info">LLM จะเห็นแค่คำแปลของ ${draftBy} ไม่เห็นต้นฉบับ · ถ้าจะให้ปรับคำและประโยค เลือกโหมด Refine</div>`;
+  }
+  return '';
+}
+
+function cardMode(v) {
+  const hint = v.refine
+    ? 'LLM ได้ต้นฉบับ + คำแปลร่างจากขั้นก่อนหน้า แล้วปรับคำและประโยคให้เป็นธรรมชาติ ไม่แปลเป็นภาษาอื่น'
+    : `LLM แปลข้อความที่ได้รับเป็น ${esc(v.outLang)} เอง · ใช้เมื่อมีโมเดลที่แปลเก่ง`;
+  return row('LLM mode:<span class="new">ใหม่</span>',
+    toggle('Translate · แปลเอง', !v.refine, 'translate') + toggle('Refine · ขัดเกลาคำแปล', v.refine, 'refine'))
+    + under(`<div class="hint">${hint}</div>${statusBox(v)}`);
+}
+
+function cardPrompt(v) {
+  const mode = v.refine ? 'Refine' : 'Translate';
+  const other = v.refine ? 'Translate' : 'Refine';
+  const key = v.refine ? 'promptRefine' : 'promptTranslate';
+  const list = PROMPTS[v.refine ? 'refine' : 'translate'];
+  const ctxHint = v.refine ? 'ส่งคำแปลสุดท้าย (หลังขัดเกลา) ของหน้าก่อน ๆ ให้ LLM ดูด้วย' : 'ส่งคำแปลของหน้าก่อน ๆ ให้ LLM ดูด้วย';
+  return row('Prompt:', select(key, list, v.s[key], 'Prompt', false) + '<button type="button">Edit</button><button type="button">+ New</button>')
+    + under(`<div class="hint">แสดงเฉพาะ prompt ของโหมด ${mode} · จำแยกจากโหมด ${other} สลับไปมาแล้วไม่หาย</div>`)
+    + row('Context pages:', `<input type="number" aria-label="Context pages" min="0" max="3" value="1" style="width:200px"><span class="hint">${ctxHint}</span>`)
+    + `<div><button type="button" style="background:transparent;padding:0 12px;display:inline-flex;align-items:center;gap:6px">${CHEVRON}LLM advanced</button></div>`;
+}
+
+function textBox(key, label) {
+  return `<input type="text" aria-label="${label}" data-text="${key}" value="${esc(state[key])}" style="flex:1">`;
+}
+
+function cardTest(v) {
+  let html;
+  if (v.refine) {
+    const line = (label, box, button = '') => `<div style="display:flex;gap:8px;align-items:center"><span class="hint" style="width:56px;flex:none">${label}</span>${box}${button}</div>`;
+    html = '<div class="row" style="align-items:flex-start"><div class="lbl" style="padding-top:8px">Test:<span class="new">ใหม่</span></div>'
+      + '<div class="ctl col" style="gap:8px">' + line('ต้นฉบับ', textBox('testSource', 'ต้นฉบับ'))
+      + line('ร่าง', textBox('testDraft', 'คำแปลร่าง'), '<button type="button" data-act="test">Refine</button>') + '</div></div>';
+  } else {
+    html = row('Test:', textBox('testSource', 'ข้อความทดสอบ') + '<button type="button" data-act="test">Translate</button>');
+  }
+  if (v.s.tested) {
+    html += under(`<div><span style="color:#a8e3e7">→ ${SAMPLE_RESULT[v.s.mode]}</span> <span class="hint">(ตัวอย่างใน mockup)</span></div>`);
+  }
+  return html;
+}
+
+function viewCard(v) {
+  if (v.li < 0) return '<div class="hidden-card hint">LOCAL LLM ซ่อนอยู่ เพราะยังไม่มีขั้นไหนใช้ custom_openai</div>';
+  return `<section class="card" aria-label="LOCAL LLM">${cardConnection()}<div class="divider"></div>${cardMode(v)}${cardPrompt(v)}${cardTest(v)}</section>`;
+}
+
+function stepRow(v, n) {
+  const i = n - 1;
+  const role = !v.ok || !v.s.chainOn ? '' : i === v.li - 1 ? 'draft' : i === v.li ? 'llm' : '';
+  const badge = role ? `<span class="chip ${role}">${role === 'llm' ? 'ขัดเกลา' : 'ร่าง'}</span>` : '';
+  const off = !v.s.chainOn;
+  return '<div class="row"><div style="flex:0 1 24%;min-width:120px">Translate with:</div>'
+    + select(`s${n}`, TRANSLATORS, v.s[`s${n}`], `ขั้นที่ ${n} ตัวแปล`, off, 'grow') + '<span>to</span>'
+    + select(`l${n}`, LANGUAGES, v.s[`l${n}`], `ขั้นที่ ${n} ภาษา`, off, 'grow')
+    + `<div class="badge-slot">${badge}</div></div>`;
+}
+
+function viewChain(v) {
+  const off = v.s.chainOn ? '' : ' disabled';
+  return `<div class="row" style="margin-top:6px"><div class="lbl"><label for="chain">Enable Translator Chain:</label>${Q}</div>`
+    + `<div class="ctl"><input id="chain" type="checkbox" data-key="chainOn"${v.s.chainOn ? ' checked' : ''}></div></div>`
+    + `<div class="row"><div style="flex:1">Translation Steps:</div><button type="button"${off}>+ Add Step</button>`
+    + `<button type="button"${off}>− Remove Selected</button></div>`
+    + `<div class="steps">${stepRow(v, 1)}${stepRow(v, 2)}</div>`
+    + '<div class="section">ADVANCED SETTINGS</div>'
+    + row(`<label for="same">Translate Same Language</label>${Q}`, '<input id="same" type="checkbox">');
+}
+
+function render() {
+  const v = derive(state);
+  const tabs = viewTabs();
+  app.innerHTML = `${tabs.outer}<div class="panel">${tabs.inner}${viewTop(v)}${viewCard(v)}${viewChain(v)}</div>`;
+}
+
+function update(patch) {
+  state = { ...state, ...patch };
+  render();
+}
+
+app.addEventListener('click', (e) => {
+  const button = e.target.closest('[data-act]');
+  if (!button) return;
+  const act = button.dataset.act;
+  if (act === 'test') update({ tested: true });
+  else update({ mode: act, tested: false });
+});
+
+app.addEventListener('change', (e) => {
+  const key = e.target.dataset.key;
+  if (!key) return;
+  update({ [key]: e.target.type === 'checkbox' ? e.target.checked : e.target.value, tested: false });
+});
+
+app.addEventListener('input', (e) => {
+  const key = e.target.dataset.text;
+  if (key) state = { ...state, [key]: e.target.value };  // no redraw: keeps the caret where it is
+});
+
+render();
+</script>
+</body>
+</html>
