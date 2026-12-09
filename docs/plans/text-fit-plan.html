@@ -1,0 +1,398 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>แผน: วางคำแปลเมื่อใส่ไม่ลง</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Thai:wght@400;500;600&family=Kanit:wght@500;700&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+<script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4"></script>
+<style type="text/tailwindcss">
+  @theme {
+    --color-paper: #f5f1e8;
+    --color-ink: #141414;
+    --color-hanko: #c8232c;
+    --color-tone: #ddd7c8;
+    --color-sea: #23557f;
+    --color-moss: #3f6b3a;
+    --color-amber: #9a6a00;
+    --font-display: "Kanit", "IBM Plex Sans Thai", sans-serif;
+    --font-body: "IBM Plex Sans Thai", system-ui, sans-serif;
+    --font-mono: "JetBrains Mono", ui-monospace, monospace;
+  }
+</style>
+<style>
+  html { scroll-behavior: smooth; }
+  .halftone { background-image: radial-gradient(circle, rgba(20,20,20,.18) 1.2px, transparent 1.5px); background-size: 7px 7px; }
+  .panel { background: #fff; border: 3px solid #141414; box-shadow: 6px 6px 0 #141414; }
+  code { font-family: "JetBrains Mono", ui-monospace, monospace; font-size: .86em; background: #ece6d8; padding: .05em .35em; border-radius: 3px; }
+  .step { counter-increment: step; }
+  .step::before { content: counter(step); font-family: "Kanit", sans-serif; font-weight: 700; display: inline-grid; place-items: center; width: 1.9rem; height: 1.9rem; margin-right: .6rem; border: 2px solid #141414; background: #fff; flex: none; }
+  .steps { counter-reset: step; }
+  a:focus-visible { outline: 3px solid #23557f; outline-offset: 2px; }
+</style>
+</head>
+<body class="bg-paper text-ink font-body leading-relaxed">
+
+<header class="border-b-[3px] border-ink bg-white">
+  <div class="max-w-5xl mx-auto px-6 py-10 grid md:grid-cols-[1fr_auto] gap-6 items-end">
+    <div>
+      <p class="font-mono text-xs tracking-widest text-hanko uppercase">manga-image-translator · place_text</p>
+      <h1 class="font-display font-bold text-4xl md:text-5xl mt-2 leading-tight">วางคำแปลเมื่อใส่ไม่ลง</h1>
+      <p class="mt-3 text-lg max-w-2xl">แผนแก้ตัววาดคำแปลแนวนอนแทนต้นฉบับแนวตั้ง: กรอบเริ่มต้นตามจำนวนแถว, ขยายกรอบแทนการล้น, ตัดคำตามพยางค์, ไม่ตกขอบรูป, ไม่ทับกัน</p>
+    </div>
+    <div class="panel px-4 py-3 text-sm">
+      <p class="font-display font-bold text-moss">ทำแล้ว · 9 ธ.ค. 2026</p>
+      <p class="text-xs mt-1">ทำตามคำแนะนำทุกข้อ <a href="#questions" class="underline text-sea">(คำถามท้ายแผน)</a></p>
+    </div>
+  </div>
+</header>
+
+<nav aria-label="สารบัญ" class="max-w-5xl mx-auto px-6 pt-6 text-sm flex flex-wrap gap-x-5 gap-y-1">
+  <a class="underline decoration-tone hover:decoration-hanko" href="#agreed">ตกลงแล้ว</a>
+  <a class="underline decoration-tone hover:decoration-hanko" href="#flow">ขั้นตอนใหม่</a>
+  <a class="underline decoration-tone hover:decoration-hanko" href="#a">A กรอบเริ่มต้น</a>
+  <a class="underline decoration-tone hover:decoration-hanko" href="#b">B ตัดพยางค์</a>
+  <a class="underline decoration-tone hover:decoration-hanko" href="#c">C ขยายกรอบ</a>
+  <a class="underline decoration-tone hover:decoration-hanko" href="#d">D รูปทรง</a>
+  <a class="underline decoration-tone hover:decoration-hanko" href="#e">E ตำแหน่งวาง</a>
+  <a class="underline decoration-tone hover:decoration-hanko" href="#f">F ทางสุดท้าย</a>
+  <a class="underline decoration-tone hover:decoration-hanko" href="#files">ไฟล์</a>
+  <a class="underline decoration-tone hover:decoration-hanko" href="#tests">เทสต์</a>
+  <a class="underline decoration-tone hover:decoration-hanko" href="#risks">ความเสี่ยง</a>
+  <a class="underline decoration-tone hover:decoration-hanko" href="#questions">คำถาม</a>
+</nav>
+
+<main class="max-w-5xl mx-auto px-6 pb-20">
+
+<!-- Summary -->
+<section class="mt-8 grid md:grid-cols-3 gap-5" aria-label="สรุป">
+  <div class="panel p-5">
+    <p class="font-display font-bold text-xl">ตอนนี้</p>
+    <ul class="mt-2 text-sm space-y-1 list-disc pl-5">
+      <li>ต้นฉบับ 1 แถวตั้ง ได้คำอังกฤษก้อนผอมสูง</li>
+      <li>ใส่ไม่ลงที่ min: ชิดบนแล้วล้นลงล่าง</li>
+      <li>ล้นขอบรูปก็ถูกตัดทิ้ง</li>
+      <li>ตัดคำตรงไหนก็ได้ (ฝั่งละ ≥ 2 ตัว)</li>
+      <li>คำแปลทับกันได้</li>
+    </ul>
+  </div>
+  <div class="panel p-5 md:col-span-2 halftone">
+    <div class="bg-white border-2 border-ink p-4">
+      <p class="font-display font-bold text-xl">หลังแก้</p>
+      <ul class="mt-2 text-sm space-y-1 list-disc pl-5">
+        <li>กรอบเริ่มต้นกว้างขึ้นตามจำนวนแถวตั้ง: 1 แถว ×2, 2 แถว ×1.5, 3 แถวขึ้นไป ×1.1 เหมือนเดิม</li>
+        <li>ใส่ไม่ลงที่ min: ขยายกรอบ 10, 15, 20, 25 ... % จนลง; เต็มรูปแล้วยังไม่ลงค่อยลดฟอนต์ต่ำกว่า min</li>
+        <li>ตัดคำตามพยางค์ เช่น <code>War-lock</code></li>
+        <li>ห่างขอบรูปอย่างน้อย 5 px เสมอ; จุดกึ่งกลางอยู่ที่เดิมถ้าทำได้</li>
+        <li>ขยับคำแปลให้ทับกันไม่เกิน 5 px</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<!-- Agreed -->
+<section id="agreed" class="mt-14">
+  <h2 class="font-display font-bold text-3xl">ตกลงแล้ว</h2>
+  <div class="panel mt-4 overflow-x-auto">
+    <table class="w-full text-sm">
+      <thead class="bg-ink text-paper text-left">
+        <tr><th class="px-4 py-2 w-48">เรื่อง</th><th class="px-4 py-2">ตกลง</th></tr>
+      </thead>
+      <tbody class="divide-y-2 divide-tone">
+        <tr><td class="px-4 py-2 font-semibold">ขยายกรอบ</td><td class="px-4 py-2">กว้างและสูงคูณ (1 + X): กรอบ 10×20 ที่ 10% เป็น 11×22; X = 10, 15, 20, 25, 30 ... %</td></tr>
+        <tr><td class="px-4 py-2 font-semibold">เต็มรูปแล้วยังไม่ลง</td><td class="px-4 py-2">ลดฟอนต์ต่ำกว่า min ได้</td></tr>
+        <tr><td class="px-4 py-2 font-semibold">ขอบรูป</td><td class="px-4 py-2">ห่างอย่างน้อย 5 px นับจากขอบนอกของ outline; จุดกึ่งกลางอยู่ที่เดิม ขยับเมื่อจำเป็นเท่านั้น</td></tr>
+        <tr><td class="px-4 py-2 font-semibold">กรอบเริ่มต้น</td><td class="px-4 py-2">ต้นฉบับ 1 แถวตั้ง: กว้าง ×2 · 2 แถว: ×1.5 · 3 แถวขึ้นไป: ×1.1 (เหมือนเดิม)</td></tr>
+        <tr><td class="px-4 py-2 font-semibold">ทับกัน</td><td class="px-4 py-2">ปรับจุดวางให้เหลื่อมกันไม่เกิน 5 px</td></tr>
+        <tr><td class="px-4 py-2 font-semibold">ตัดคำ</td><td class="px-4 py-2">ตัดตามพยางค์ถ้าทำได้ เช่น Warlock → War- / lock</td></tr>
+        <tr><td class="px-4 py-2 font-semibold">ขอบเขต</td><td class="px-4 py-2">เฉพาะต้นฉบับแนวตั้งที่แปลเป็นแนวนอน (<code>place_text.py</code>) — มังงะญี่ปุ่น → อังกฤษเกือบทั้งหมด</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<!-- Flow -->
+<section id="flow" class="mt-14">
+  <h2 class="font-display font-bold text-3xl">ขั้นตอนใหม่</h2>
+  <p class="mt-2 text-sm max-w-3xl">ตอนนี้ระบบจัดและวาดทีละกล่องทันที ทำให้ไม่รู้ว่ากล่องอื่นอยู่ตรงไหน หลังแก้จะแยกเป็นสามรอบ: จัดทุกกล่องก่อน, หาตำแหน่งให้ทุกก้อน, แล้วค่อยวาด</p>
+  <div class="grid md:grid-cols-2 gap-5 mt-5">
+    <div class="panel p-5">
+      <p class="font-mono text-xs text-hanko tracking-widest">รอบที่ 1 · ทีละกล่อง</p>
+      <ol class="steps mt-3 space-y-3 text-sm">
+        <li class="step flex"><span>นับแถวตั้งของต้นฉบับ → กรอบเริ่มต้น <b>F0</b> และรูปทรงเป้าหมาย <a class="text-sea underline" href="#a">(A)</a></span></li>
+        <li class="step flex"><span>ลดฟอนต์จากขนาดต้นฉบับลงไปจนถึง min ภายใน F0 เหมือนเดิม แต่ตัดคำตามพยางค์ <a class="text-sea underline" href="#b">(B)</a></span></li>
+        <li class="step flex"><span>ยังไม่ลง → ใช้ min แล้วขยายกรอบ 10, 15, 20 ... % จนลง <a class="text-sea underline" href="#c">(C)</a> เลือกแบบที่ยื่นออกนอก F0 น้อยที่สุด <a class="text-sea underline" href="#d">(D)</a></span></li>
+        <li class="step flex"><span>กรอบใหญ่เท่ารูปแล้วยังไม่ลง → ลดฟอนต์ต่ำกว่า min <a class="text-sea underline" href="#f">(F)</a></span></li>
+      </ol>
+    </div>
+    <div class="panel p-5">
+      <p class="font-mono text-xs text-hanko tracking-widest">รอบที่ 2–3 · ทั้งหน้า</p>
+      <ol class="steps mt-3 space-y-3 text-sm" style="counter-reset: step 4">
+        <li class="step flex"><span>หาตำแหน่งให้ทีละก้อน: ใกล้จุดเดิมที่สุด ห่างขอบรูป ≥ 5 px ทับก้อนอื่นไม่เกิน 5 px <a class="text-sea underline" href="#e">(E)</a></span></li>
+        <li class="step flex"><span>วาดทุกก้อนลงรูป และบันทึกพื้นที่ลง render mask เหมือนเดิม</span></li>
+      </ol>
+      <p class="mt-4 text-xs border-t-2 border-tone pt-3">กล่องที่ตัววาดเดิมของ upstream จัดการ (ต้นฉบับแนวนอน, เอียง, แปลเป็นจีน/ญี่ปุ่น) ยังวาดแบบเดิม แต่จะถูกนับเป็นสิ่งกีดขวางในข้อ 5</p>
+    </div>
+  </div>
+</section>
+
+<!-- A -->
+<section id="a" class="mt-14">
+  <h2 class="font-display font-bold text-3xl"><span class="text-hanko">A</span> กรอบเริ่มต้นตามจำนวนแถว</h2>
+  <div class="grid md:grid-cols-[1.1fr_1fr] gap-6 mt-4 items-start">
+    <div class="text-sm space-y-3">
+      <ul class="list-disc pl-5 space-y-2">
+        <li>จำนวนแถว นับจากตำแหน่งแนวนอนของเส้นที่ detector เจอในกล่อง (<code>region.lines</code>): เส้นที่ซ้อนกันบนล่างในแนวเดียวกัน (ทับกันแนวนอน ≥ ครึ่งหนึ่งของเส้นที่แคบกว่า) นับเป็นแถวเดียว กันกรณี detector ตัดคอลัมน์เดียวเป็นสองท่อน</li>
+        <li>กว้าง F0 = กว้างต้นฉบับ × ตัวคูณ (1 แถว 2.0, 2 แถว 1.5, 3 แถวขึ้นไป 1.1) จุดกึ่งกลางเดิม และยังไม่เกินความกว้างลูกโป่งเหมือนตอนนี้</li>
+        <li>สูง F0 = เท่าที่ลูกโป่งให้ (หรือทั้งหน้าถ้าไม่มีลูกโป่ง) เหมือนตอนนี้</li>
+        <li><b>รูปทรงเป้าหมายต้องใช้ความกว้างใหม่ด้วย</b> (กว้าง × ตัวคูณ ÷ สูงต้นฉบับ) ถ้าขยายแค่กรอบ ระบบจะยังเลือกก้อนผอมสูงเหมือนเดิม เพราะมันเลือกรูปทรงที่ใกล้ต้นฉบับที่สุด</li>
+        <li>ตัวคูณเป็นค่าคงที่บนหัวไฟล์ ปรับได้ง่ายหลังเห็นผลจริง</li>
+      </ul>
+      <p class="bg-white border-2 border-ink p-3">ตัวอย่าง: คอลัมน์เดียวกว้าง 40 สูง 300 · ตอนนี้กรอบกว้าง 44 รูปทรงเป้าหมาย 0.13 · หลังแก้กรอบกว้าง 80 รูปทรงเป้าหมาย 0.27</p>
+    </div>
+    <figure class="panel p-4">
+      <svg viewBox="0 0 420 210" role="img" aria-labelledby="svgA" class="w-full h-auto">
+        <title id="svgA">กรอบเริ่มต้นกว้างกว่าต้นฉบับ 2 เท่าเมื่อมี 1 แถว 1.5 เท่าเมื่อมี 2 แถว และ 1.1 เท่าเมื่อมี 3 แถวขึ้นไป</title>
+        <g font-family="IBM Plex Sans Thai, sans-serif" font-size="12" fill="#141414">
+          <!-- 1 column -->
+          <rect x="60" y="30" width="40" height="120" fill="none" stroke="#c8232c" stroke-width="2" stroke-dasharray="5 3"/>
+          <rect x="70" y="30" width="20" height="120" fill="#ddd7c8" stroke="#141414"/>
+          <text x="80" y="172" text-anchor="middle" font-weight="600">1 แถว</text>
+          <text x="80" y="190" text-anchor="middle" fill="#c8232c">กว้าง ×2</text>
+          <!-- 2 columns -->
+          <rect x="174" y="30" width="72" height="120" fill="none" stroke="#c8232c" stroke-width="2" stroke-dasharray="5 3"/>
+          <rect x="186" y="30" width="20" height="120" fill="#ddd7c8" stroke="#141414"/>
+          <rect x="214" y="30" width="20" height="90" fill="#ddd7c8" stroke="#141414"/>
+          <text x="210" y="172" text-anchor="middle" font-weight="600">2 แถว</text>
+          <text x="210" y="190" text-anchor="middle" fill="#c8232c">กว้าง ×1.5</text>
+          <!-- 3 columns -->
+          <rect x="298" y="30" width="84" height="120" fill="none" stroke="#c8232c" stroke-width="2" stroke-dasharray="5 3"/>
+          <rect x="302" y="30" width="20" height="120" fill="#ddd7c8" stroke="#141414"/>
+          <rect x="330" y="30" width="20" height="110" fill="#ddd7c8" stroke="#141414"/>
+          <rect x="358" y="30" width="20" height="70" fill="#ddd7c8" stroke="#141414"/>
+          <text x="340" y="172" text-anchor="middle" font-weight="600">3 แถวขึ้นไป</text>
+          <text x="340" y="190" text-anchor="middle" fill="#c8232c">กว้าง ×1.1 (เดิม)</text>
+          <text x="10" y="18" font-size="11">เทา = ต้นฉบับ · เส้นประแดง = กรอบเริ่มต้น F0</text>
+        </g>
+      </svg>
+    </figure>
+  </div>
+</section>
+
+<!-- B -->
+<section id="b" class="mt-14">
+  <h2 class="font-display font-bold text-3xl"><span class="text-hanko">B</span> ตัดคำตามพยางค์</h2>
+  <div class="grid md:grid-cols-[1.3fr_1fr] gap-6 mt-4 items-start">
+    <ul class="list-disc pl-5 space-y-2 text-sm">
+      <li>ใช้ PyHyphen ที่ติดตั้งอยู่แล้ว (ตัววาดเดิมของ upstream ก็ใช้ตัวนี้) พจนานุกรมอังกฤษ (en_US) อยู่ในเครื่องแล้ว ใช้ได้ offline</li>
+      <li>แก้ <code>select_hyphenator</code> ด้วย: เดิม <code>ENG</code> กลายเป็นรหัสโฟลเดอร์ <code>en</code> ซึ่ง PyHyphen ไม่เคยบันทึกว่าติดตั้งแล้ว จึงดาวน์โหลดใหม่ทุกครั้งที่เรียก (ตัววาดเดิมเรียกทุกกล่องข้อความ) ตอนนี้ใช้ locale ที่ติดตั้งแล้วก่อน (en_US) และจำผลไว้ ลองดาวน์โหลดอย่างมากครั้งเดียวต่อการรัน</li>
+      <li>ตัดได้เฉพาะตรงรอยต่อพยางค์ เลือกจุดที่ไกลที่สุดที่ยังพอดีบรรทัด แล้วเติม "-"</li>
+      <li>คำที่ไม่มีรอยต่อ (คำพยางค์เดียว, คำสั้น, ชื่อโรมาจิ) <b>ไม่ตัด</b> ขึ้นบรรทัดใหม่ทั้งคำ ถ้ายังไม่ลงก็ลดฟอนต์หรือขยายกรอบตามขั้นตอน</li>
+      <li>แยกเครื่องหมายท้ายคำออกก่อนหาพยางค์ เช่น <code>Warlock!</code> → War | lock!</li>
+      <li>ภาษาที่ไม่มีพจนานุกรม หรือดาวน์โหลดไม่ได้ → ใช้กฎเดิม (ตัดตรงไหนก็ได้ ฝั่งละ ≥ 2 ตัวอักษร)</li>
+      <li>ภาษาอื่นจะดาวน์โหลดพจนานุกรมจาก LibreOffice ครั้งแรก (ต้องต่อเน็ต) จำผลไว้ ลองครั้งเดียวต่อการรัน</li>
+      <li>ปิด hyphenation ใน UI → ไม่ตัดคำเลย เหมือนตอนนี้</li>
+    </ul>
+    <div class="panel overflow-hidden">
+      <p class="px-4 pt-3 text-xs font-mono text-hanko tracking-widest">ลองกับพจนานุกรมในเครื่อง</p>
+      <table class="w-full text-sm mt-2">
+        <tbody class="divide-y-2 divide-tone font-mono">
+          <tr><td class="px-4 py-1.5">Warlock</td><td class="px-4 py-1.5">War·lock</td></tr>
+          <tr><td class="px-4 py-1.5">Senpai</td><td class="px-4 py-1.5">Sen·pai</td></tr>
+          <tr><td class="px-4 py-1.5">understanding</td><td class="px-4 py-1.5">un·der·stand·ing</td></tr>
+          <tr><td class="px-4 py-1.5">everything</td><td class="px-4 py-1.5">ev·ery·thing</td></tr>
+          <tr><td class="px-4 py-1.5">mysterious</td><td class="px-4 py-1.5">mys·te·ri·ous</td></tr>
+          <tr class="text-amber"><td class="px-4 py-1.5">strength, okay, Kawano</td><td class="px-4 py-1.5">ไม่ตัด</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</section>
+
+<!-- C -->
+<section id="c" class="mt-14">
+  <h2 class="font-display font-bold text-3xl"><span class="text-hanko">C</span> ขยายกรอบเมื่อใส่ไม่ลง</h2>
+  <div class="grid md:grid-cols-[1.1fr_1fr] gap-6 mt-4 items-start">
+    <div class="text-sm space-y-3">
+      <ul class="list-disc pl-5 space-y-2">
+        <li>ใช้เมื่อขนาด min ยังใส่ใน F0 ไม่ลง</li>
+        <li>ฟอนต์ = min; กรอบ = F0 × (1 + X) ทั้งกว้างและสูง, X = 0.10, 0.15, 0.20, 0.25 ...</li>
+        <li>กรอบขยายออกจากจุดกึ่งกลางของ F0 และไม่ใหญ่เกินรูปหักขอบ 5 px ทุกด้าน</li>
+        <li>หยุดที่ขั้นแรกที่ลง</li>
+        <li>แทนพฤติกรรมเดิม (ชิดบนแล้วล้นลงล่าง)</li>
+      </ul>
+      <p class="bg-white border-2 border-ink p-3">ตัวอย่าง: F0 80×264 → 10%: 88×290 → 15%: 92×304 → 20%: 96×317 ...</p>
+    </div>
+    <figure class="panel p-4">
+      <svg viewBox="0 0 320 190" role="img" aria-labelledby="svgC" class="w-full h-auto">
+        <title id="svgC">กรอบขยายทีละขั้นจาก F0 จนก้อนคำแปลใส่ลงที่ขั้น 20 เปอร์เซ็นต์</title>
+        <g font-family="IBM Plex Sans Thai, sans-serif" font-size="11" fill="#141414">
+          <rect x="70" y="50" width="120" height="80" fill="#f5f1e8" stroke="#141414" stroke-width="2"/>
+          <rect x="64" y="46" width="132" height="88" fill="none" stroke="#9a6a00" stroke-dasharray="4 3"/>
+          <rect x="61" y="44" width="138" height="92" fill="none" stroke="#9a6a00" stroke-dasharray="4 3"/>
+          <rect x="58" y="42" width="144" height="96" fill="none" stroke="#3f6b3a" stroke-width="2"/>
+          <rect x="60" y="62" width="140" height="56" fill="#23557f" fill-opacity=".18" stroke="#23557f"/>
+          <text x="130" y="94" text-anchor="middle" fill="#23557f" font-weight="600">คำแปลที่ min</text>
+          <text x="70" y="30" font-weight="600">F0 ไม่ลง</text>
+          <text x="214" y="56" fill="#9a6a00">+10%, +15% ไม่ลง</text>
+          <text x="214" y="128" fill="#3f6b3a" font-weight="600">+20% ลง → หยุด</text>
+          <line x1="210" y1="52" x2="198" y2="47" stroke="#9a6a00"/>
+          <line x1="210" y1="124" x2="203" y2="134" stroke="#3f6b3a"/>
+          <text x="10" y="176" font-size="10">ขยายจากจุดกึ่งกลาง · กว้างและสูงคูณ (1 + X)</text>
+        </g>
+      </svg>
+    </figure>
+  </div>
+</section>
+
+<!-- D -->
+<section id="d" class="mt-14">
+  <h2 class="font-display font-bold text-3xl"><span class="text-hanko">D</span> เลือกรูปทรงในกรอบที่ขยาย <span class="text-base font-body font-semibold text-amber align-middle">ผมเสนอเพิ่ม</span></h2>
+  <div class="panel p-5 mt-4 text-sm space-y-2 max-w-3xl">
+    <p>ในกรอบที่ขยายแล้ว ตัดบรรทัดได้หลายแบบที่ลงกรอบ จะเลือก<b>แบบที่ยื่นออกนอก F0 น้อยที่สุด</b> (นับเป็นพื้นที่) ถ้าเท่ากัน เลือกแบบที่รูปทรงใกล้เป้าหมายจากข้อ A</p>
+    <p>เหตุผล: ถ้าใช้กฎเดิม (เลือกรูปทรงใกล้เป้าหมายอย่างเดียว) ก้อนจะใช้ความสูงที่ได้เพิ่มมาจนหมด และล้นลูกโป่งทั้งบนและล่าง ทั้งที่อาจมีแบบที่กว้างขึ้นนิดเดียวแต่ไม่ล้นแนวตั้งเลย</p>
+  </div>
+</section>
+
+<!-- E -->
+<section id="e" class="mt-14">
+  <h2 class="font-display font-bold text-3xl"><span class="text-hanko">E</span> หาตำแหน่งวาง</h2>
+  <div class="grid md:grid-cols-[1.2fr_1fr] gap-6 mt-4 items-start">
+    <div class="text-sm space-y-3">
+      <dl class="space-y-3">
+        <div><dt class="font-semibold">ตำแหน่งที่อยากได้</dt><dd>จุดกึ่งกลางก้อน = จุดกึ่งกลางต้นฉบับ แล้วขยับเข้ากรอบ (F0 หรือกรอบที่ขยาย) เหมือนตอนนี้ที่ขยับให้อยู่ในลูกโป่ง</dd></div>
+        <div><dt class="font-semibold text-hanko">บังคับ</dt><dd>ห่างขอบรูป ≥ 5 px ทุกด้าน นับจากขอบนอกของ outline</dd></div>
+        <div><dt class="font-semibold text-sea">พยายาม</dt><dd>ทับก้อนอื่นไม่เกิน 5 px: สองก้อนถือว่าผ่าน ถ้าส่วนที่เหลื่อมกันในแนวนอน<b>หรือ</b>แนวตั้ง ≤ 5 px</dd></div>
+        <div><dt class="font-semibold">สิ่งกีดขวาง</dt><dd>ก้อนที่วางไปแล้ว + กล่องที่ตัววาดเดิมจะวาด (ใช้กรอบต้นฉบับของมัน เพราะตัววาดเดิมวางที่เดิมเสมอ)</dd></div>
+        <div><dt class="font-semibold">ลำดับ</dt><dd>ก้อนที่ลงใน F0 ก่อน (อยู่ในลูกโป่งตัวเอง แทบไม่ต้องขยับ) แล้วก้อนที่ขยายกรอบ ก้อนใหญ่ก่อน เพราะหาที่ยากกว่า</dd></div>
+        <div><dt class="font-semibold">วิธีหา</dt><dd>ตำแหน่งที่เป็นไปได้ในแนวนอน = ตำแหน่งที่อยากได้, ชิดซ้ายหรือขวาของสิ่งกีดขวางแต่ละอัน (ยอมเหลื่อม 5 px), ชิดขอบรูป · แนวตั้งทำแบบเดียวกัน → ลองทุกคู่ด้วย numpy → เลือกตำแหน่งที่ผ่านทุกข้อและใกล้ตำแหน่งที่อยากได้ที่สุด</dd></div>
+        <div><dt class="font-semibold text-amber">กันลอยไกล (เสนอ)</dt><dd>ก้อนต้องยังทับกรอบต้นฉบับของตัวเองอยู่บ้าง ไม่งั้นอาจถูกดันไปอยู่อีกช่องหนึ่ง</dd></div>
+        <div><dt class="font-semibold">หาไม่ได้</dt><dd>หน้าแน่นมาก → เลือกตำแหน่งที่ทับรวมน้อยที่สุด (ยังห่างขอบรูป ≥ 5 px) แล้ว log ไว้</dd></div>
+      </dl>
+    </div>
+    <figure class="panel p-4">
+      <svg viewBox="0 0 320 240" role="img" aria-labelledby="svgE" class="w-full h-auto">
+        <title id="svgE">ก้อนที่สองถูกขยับจากตำแหน่งที่ทับก้อนแรก ไปตำแหน่งที่เหลื่อมไม่เกิน 5 พิกเซล และทุกก้อนห่างขอบรูปอย่างน้อย 5 พิกเซล</title>
+        <g font-family="IBM Plex Sans Thai, sans-serif" font-size="11" fill="#141414">
+          <rect x="10" y="10" width="300" height="200" fill="#fff" stroke="#141414" stroke-width="2"/>
+          <rect x="22" y="22" width="276" height="176" fill="none" stroke="#c8232c" stroke-dasharray="4 3"/>
+          <text x="26" y="36" fill="#c8232c" font-size="10">ห่างขอบรูป 5 px</text>
+          <rect x="60" y="70" width="110" height="60" fill="#23557f" fill-opacity=".2" stroke="#23557f" stroke-width="2"/>
+          <text x="115" y="104" text-anchor="middle" fill="#23557f" font-weight="600">ก้อน A</text>
+          <rect x="130" y="95" width="100" height="55" fill="none" stroke="#9a6a00" stroke-dasharray="4 3"/>
+          <text x="180" y="140" text-anchor="middle" fill="#9a6a00">B ที่อยากได้</text>
+          <rect x="166" y="95" width="100" height="55" fill="#3f6b3a" fill-opacity=".18" stroke="#3f6b3a" stroke-width="2"/>
+          <text x="228" y="126" text-anchor="middle" fill="#3f6b3a" font-weight="600">B ที่วางจริง</text>
+          <line x1="180" y1="160" x2="214" y2="160" stroke="#3f6b3a" stroke-width="2" marker-end="url(#arr)"/>
+          <text x="166" y="88" font-size="10" fill="#3f6b3a">เหลื่อม ≤ 5 px</text>
+          <defs><marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0 L10 5 L0 10 z" fill="#3f6b3a"/></marker></defs>
+          <text x="10" y="230" font-size="10">ขยับน้อยที่สุดจากตำแหน่งที่อยากได้</text>
+        </g>
+      </svg>
+    </figure>
+  </div>
+</section>
+
+<!-- F -->
+<section id="f" class="mt-14">
+  <h2 class="font-display font-bold text-3xl"><span class="text-hanko">F</span> ทางสุดท้าย: ลดฟอนต์ต่ำกว่า min</h2>
+  <div class="panel p-5 mt-4 text-sm max-w-3xl space-y-2">
+    <p>ถ้ากรอบขยายจนเท่ารูป (หักขอบ 5 px) แล้วยังไม่ลงที่ min → ลดฟอนต์ทีละ 5% ในกรอบเต็มรูปจนลง และเขียน log เตือนว่าลดจากขนาดไหนเหลือเท่าไร</p>
+    <p>เกิดได้กับรูปเล็ก ค่า min สูงมาก หรือคำยาวที่ตัดตามพยางค์ไม่ได้และกว้างกว่ารูป ข้อความจะไม่ตกขอบรูปในทุกกรณี</p>
+  </div>
+</section>
+
+<!-- Files -->
+<section id="files" class="mt-14">
+  <h2 class="font-display font-bold text-3xl">ไฟล์ที่จะแก้</h2>
+  <div class="panel mt-4 overflow-x-auto">
+    <table class="w-full text-sm">
+      <thead class="bg-ink text-paper text-left">
+        <tr><th class="px-4 py-2">ไฟล์</th><th class="px-4 py-2">แก้อะไร</th></tr>
+      </thead>
+      <tbody class="divide-y-2 divide-tone">
+        <tr><td class="px-4 py-2 font-mono text-xs whitespace-nowrap">manga_translator/rendering/place_text.py</td><td class="px-4 py-2">A กรอบเริ่มต้น, B ตัดพยางค์, C ขยายกรอบ, D เลือกรูปทรง, F ลดฟอนต์; <code>render_in_place</code> เปลี่ยนเป็น จัดทั้งหมด → หาตำแหน่ง → วาด · ค่าคงที่ใหม่บนหัวไฟล์ (ตัวคูณแถว, ขั้นขยาย 10% + 5%, ขอบ 5 px, เหลื่อม 5 px)</td></tr>
+        <tr><td class="px-4 py-2 font-mono text-xs whitespace-nowrap">manga_translator/rendering/text_render.py</td><td class="px-4 py-2"><code>select_hyphenator</code>: ใช้พจนานุกรมที่ติดตั้งแล้วก่อน จำผลต่อภาษา ไม่ดาวน์โหลดซ้ำทุกครั้ง (ตัววาดเดิมได้ประโยชน์ด้วย)</td></tr>
+        <tr><td class="px-4 py-2 font-mono text-xs whitespace-nowrap">manga_translator/rendering/placement.py <span class="text-moss">ใหม่</span></td><td class="px-4 py-2">E หาตำแหน่ง: ขอบรูป, การทับ, ลำดับ, ทางเลือกเมื่อหาไม่ได้ · เรขาคณิตล้วน ไม่ยุ่งกับฟอนต์ เทสต์ง่าย</td></tr>
+        <tr><td class="px-4 py-2 font-mono text-xs whitespace-nowrap">test/test_place_text.py</td><td class="px-4 py-2">แก้เทสต์เดิมที่คาดพฤติกรรมเก่า (การตัดคำ, ความกว้างกรอบ) และเพิ่มเทสต์ A–D, F</td></tr>
+        <tr><td class="px-4 py-2 font-mono text-xs whitespace-nowrap">test/test_placement.py <span class="text-moss">ใหม่</span></td><td class="px-4 py-2">เทสต์ E</td></tr>
+        <tr><td class="px-4 py-2 font-mono text-xs whitespace-nowrap">MangaStudio_Data/ui_map.json</td><td class="px-4 py-2">แก้ tooltip ของ Min. Font Size: ตอนนี้เขียนว่า "-1 disables this feature" แต่จริง ๆ -1 คือคำนวณจากขนาดหน้า (ดูคำถามข้อ 6)</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="mt-3 text-xs">ตัววาดเดิมของ upstream ไม่เปลี่ยนวิธีวาด แต่ <code>dispatch</code> ใน <code>rendering/__init__.py</code> คำนวณกรอบที่มันจะวาด (<code>dst_points</code>, ซึ่งอาจใหญ่กว่ากรอบต้นฉบับ) ก่อน แล้วส่งเป็นสิ่งกีดขวางให้ <code>render_in_place</code> · กล่องที่วาดแบบใหม่ไม่ได้ถูกส่งคืนให้ตัววาดเดิม</p>
+</section>
+
+<!-- Tests -->
+<section id="tests" class="mt-14">
+  <h2 class="font-display font-bold text-3xl">เทสต์</h2>
+  <p class="mt-2 text-sm">รันบน CPU เท่านั้น (<code>CUDA_VISIBLE_DEVICES=-1</code>) ใช้รูปสังเคราะห์ ไม่โหลดโมเดล ไม่ใช้ VRAM ผลเขียนลงไฟล์ log</p>
+  <div class="grid md:grid-cols-2 gap-5 mt-4">
+    <div class="panel p-5">
+      <p class="font-display font-bold">place_text</p>
+      <ul class="mt-2 text-sm list-disc pl-5 space-y-1">
+        <li>1 / 2 / 3 แถว ได้กรอบกว้าง ×2 / ×1.5 / ×1.1 และไม่เกินลูกโป่ง</li>
+        <li>ต้นฉบับ 1 แถวได้ก้อนคำแปลที่กว้างกว่าเดิม</li>
+        <li>Warlock ตัดเป็น War- / lock; strength ไม่ถูกตัด</li>
+        <li>ภาษาที่ไม่มีพจนานุกรมใช้กฎเดิม (ใช้พจนานุกรมปลอม ไม่ต่อเน็ต)</li>
+        <li>ใส่ไม่ลงที่ min → กรอบขยายตามขั้น ฟอนต์ยังเท่า min</li>
+        <li>ในกรอบที่ขยาย เลือกแบบที่ยื่นออกนอก F0 น้อยที่สุด</li>
+        <li>รูปเล็กเกิน → ฟอนต์ต่ำกว่า min และมี log เตือน</li>
+      </ul>
+    </div>
+    <div class="panel p-5">
+      <p class="font-display font-bold">placement</p>
+      <ul class="mt-2 text-sm list-disc pl-5 space-y-1">
+        <li>ก้อนริมขอบและมุมรูป ห่างขอบ ≥ 5 px</li>
+        <li>ไม่มีอะไรขวาง → จุดกึ่งกลางอยู่ที่เดิม</li>
+        <li>สองก้อนชนกัน → ก้อนหลังขยับน้อยที่สุด เหลื่อม ≤ 5 px</li>
+        <li>ก้อนที่ลงใน F0 วางก่อน; กล่องของตัววาดเดิมนับเป็นสิ่งกีดขวาง</li>
+        <li>หน้าแน่นจนหาไม่ได้ → ทับน้อยที่สุด และยังห่างขอบ ≥ 5 px</li>
+        <li>ก้อนยังทับกรอบต้นฉบับของตัวเอง (ถ้าตกลงข้อ 2)</li>
+      </ul>
+    </div>
+  </div>
+  <p class="mt-4 text-sm">หลังเทสต์ผ่าน: รันชุดเทสต์ rendering ทั้งหมดอีกรอบ แล้วให้ code-reviewer ตรวจ · การดูผลกับหน้ามังงะจริงต้องรันทั้ง pipeline (detector, OCR) จะทำเมื่อคุณบอกว่าใช้เครื่องได้ หรือคุณลองเองใน MangaStudio</p>
+</section>
+
+<!-- Risks -->
+<section id="risks" class="mt-14">
+  <h2 class="font-display font-bold text-3xl">ความเสี่ยง</h2>
+  <div class="grid md:grid-cols-2 gap-5 mt-4 text-sm">
+    <div class="panel p-5"><p class="font-semibold">นับแถวพลาด</p><p class="mt-1">detector อาจนับคอลัมน์สั้น ๆ อย่าง "…" หรือ "！！" เป็นแถว หรือรวมสองลูกโป่งเป็นกล่องเดียว กรอบเริ่มต้นจะกว้างหรือแคบผิดไป ข้อ C ยังช่วยให้ใส่ลงได้อยู่ดี</p></div>
+    <div class="panel p-5"><p class="font-semibold">ขยับแล้วห่างลูกโป่ง</p><p class="mt-1">การหลบก้อนอื่นอาจดันคำแปลออกจากลูกโป่งของมัน ข้อ "กันลอยไกล" ช่วยจำกัด</p></div>
+    <div class="panel p-5"><p class="font-semibold">ลำดับมีผล</p><p class="mt-1">ก้อนที่วางก่อนได้ที่ที่ต้องการ ก้อนหลังต้องหลบ ผลจึงขึ้นกับลำดับในข้อ E</p></div>
+    <div class="panel p-5"><p class="font-semibold">หน้าตาเปลี่ยนทุกหน้าที่มีต้นฉบับแนวตั้ง</p><p class="mt-1">ตั้งใจให้เปลี่ยนอยู่แล้ว แต่ควรลองกับหน้าจริงสักชุดก่อน commit</p></div>
+    <div class="panel p-5 md:col-span-2"><p class="font-semibold">ภาษาอื่นนอกจากอังกฤษ</p><p class="mt-1">ครั้งแรกจะพยายามดาวน์โหลดพจนานุกรมระหว่างวาด ถ้าออฟไลน์จะใช้กฎตัดคำเดิม ภาษาไทยควรตัดระหว่างคำโดยไม่มี "-" ซึ่งไม่อยู่ในงานนี้</p></div>
+  </div>
+</section>
+
+<!-- Questions -->
+<section id="questions" class="mt-14">
+  <h2 class="font-display font-bold text-3xl">คำถามก่อนเริ่ม</h2>
+  <p class="mt-2 text-sm"><b class="text-moss">ตอบแล้ว:</b> ทำตามคำแนะนำทุกข้อ รวมถึงการนับแถวจากตำแหน่งแนวนอน (ส่วน A)</p>
+  <ol class="mt-4 space-y-3 text-sm">
+    <li class="panel p-4 grid md:grid-cols-[2rem_1fr_auto] gap-3 items-start"><span class="font-display font-bold text-xl text-hanko">1</span><span>เลือกรูปทรงในกรอบที่ขยายแบบ "ยื่นออกนอก F0 น้อยที่สุด" (ข้อ D)</span><span class="font-semibold text-moss whitespace-nowrap">แนะนำ: ทำ</span></li>
+    <li class="panel p-4 grid md:grid-cols-[2rem_1fr_auto] gap-3 items-start"><span class="font-display font-bold text-xl text-hanko">2</span><span>ตอนหลบก้อนอื่น ก้อนต้องยังทับกรอบต้นฉบับของตัวเองอยู่บ้าง (ข้อ E)</span><span class="font-semibold text-moss whitespace-nowrap">แนะนำ: ทำ</span></li>
+    <li class="panel p-4 grid md:grid-cols-[2rem_1fr_auto] gap-3 items-start"><span class="font-display font-bold text-xl text-hanko">3</span><span>ลำดับการวาง: ก้อนที่ลงใน F0 ก่อน แล้วก้อนที่ขยายกรอบ ก้อนใหญ่ก่อน</span><span class="font-semibold text-moss whitespace-nowrap">แนะนำ: ตามนี้</span></li>
+    <li class="panel p-4 grid md:grid-cols-[2rem_1fr_auto] gap-3 items-start"><span class="font-display font-bold text-xl text-hanko">4</span><span>คำที่ไม่มีรอยต่อพยางค์ (strength, Kawano) ไม่ตัดเลย ปล่อยให้ขยายกรอบหรือลดฟอนต์แทน</span><span class="font-semibold text-moss whitespace-nowrap">แนะนำ: ไม่ตัด</span></li>
+    <li class="panel p-4 grid md:grid-cols-[2rem_1fr_auto] gap-3 items-start"><span class="font-display font-bold text-xl text-hanko">5</span><span>ภาษาที่ไม่มีพจนานุกรมพยางค์ ใช้กฎตัดคำเดิม</span><span class="font-semibold text-moss whitespace-nowrap">แนะนำ: ใช้กฎเดิม</span></li>
+    <li class="panel p-4 grid md:grid-cols-[2rem_1fr_auto] gap-3 items-start"><span class="font-display font-bold text-xl text-hanko">6</span><span>แก้ tooltip Min. Font Size ใน UI ให้บอกว่า -1 = คำนวณจากขนาดหน้า ((กว้าง + สูง) ÷ 200)</span><span class="font-semibold text-moss whitespace-nowrap">แนะนำ: ทำ</span></li>
+  </ol>
+</section>
+
+<section class="mt-14 border-t-[3px] border-ink pt-6 text-sm">
+  <h2 class="font-display font-bold text-xl">ไม่อยู่ในงานนี้</h2>
+  <ul class="mt-2 list-disc pl-5 space-y-1">
+    <li>ตัววาดเดิมของ upstream (ต้นฉบับแนวนอน, เอียง, แปลเป็นจีน/ญี่ปุ่น) ยังย่อให้พอดีกรอบและเล็กกว่า min ได้</li>
+    <li>ตัดบรรทัดภาษาไทย</li>
+    <li>ปรับค่าคงที่ใหม่จาก UI (ตัวคูณแถว, ขอบ 5 px, เหลื่อม 5 px) — เป็นค่าคงที่ในโค้ดก่อน</li>
+    <li>เปลี่ยนรูปทรงก้อนเพื่อหลบก้อนอื่น — ตอนนี้หลบด้วยการขยับอย่างเดียว</li>
+  </ul>
+</section>
+
+</main>
+</body>
+</html>

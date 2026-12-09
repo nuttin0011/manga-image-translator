@@ -619,7 +619,7 @@
     },
     "value_format": "{:.0f}",
     "section": "advanced",
-    "tooltip": "Prevents font size from falling below this value.\n-1 disables this feature."
+    "tooltip": "The smallest font size, in pixels of the page. Vertical source text that does not fit at this size runs over its box instead of shrinking.\n-1 picks a size from the page: (width + height) / 200."
   },
   "processing_mode": {
     "widget": "segmented_button",

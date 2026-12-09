@@ -10,7 +10,7 @@ from pathlib import Path
 from PIL import Image
 from typing import Tuple, Optional, List
 from hyphen import Hyphenator
-from hyphen.dictools import LANGUAGES as HYPHENATOR_LANGUAGES
+from hyphen.dictools import LANGUAGES as HYPHENATOR_LANGUAGES, Dictionaries as HyphenationDictionaries
 from langcodes import standardize_tag
 
 from ..utils import BASE_PATH, is_punctuation, is_right_to_left_char
@@ -589,18 +589,60 @@ def put_text_vertical(font_size: int, text: str, h: int, alignment: str, fg: Tup
     x, y, w, h = cv2.boundingRect(canvas_border)
     return line_box[y:y+h, x:x+w]
 
-def select_hyphenator(lang: str):
-    lang = standardize_tag(lang)
-    if lang not in HYPHENATOR_LANGUAGES:
-        for avail_lang in reversed(HYPHENATOR_LANGUAGES):
-            if avail_lang.startswith(lang):
-                lang = avail_lang
-                break
-        else:
-            return None
+PREFERRED_HYPHENATION = {'en': 'en_US'}  # the dictionary for a language that has several; else ll_LL
+# This project's language codes that are not ISO 639 codes
+LANGUAGE_ALIASES = {'CSY': 'cs', 'PTB': 'pt-BR', 'ROM': 'ro', 'ESP': 'es', 'TRK': 'tr', 'VIN': 'vi'}
+
+
+def installed_hyphenation() -> List[str]:
+    """The locales (such as en_US) a hyphenation dictionary is installed for on this computer."""
     try:
-        return Hyphenator(lang)
-    except Exception:
+        return HyphenationDictionaries().installed_languages()
+    except (OSError, ValueError) as e:  # an unreadable record of them counts as none
+        logger.warning(f'Cannot read the installed hyphenation dictionaries: {e}')
+        return []
+
+
+def _hyphenation_language(lang: str) -> Optional[Tuple[str, str]]:
+    """The language of lang (a code such as ENG, PTB or en_US) and the locale best for it: ('en', 'en_US')."""
+    if not lang:
+        return None
+    try:
+        tag = standardize_tag(LANGUAGE_ALIASES.get(lang.upper(), lang))
+    except Exception:  # an empty or unknown code
+        return None
+    base, _, region = tag.partition('-')
+    if len(region) == 2:
+        return base, f'{base}_{region.upper()}'
+    return base, PREFERRED_HYPHENATION.get(base, f'{base}_{base.upper()}')
+
+
+def select_hyphenator(lang: str):
+    """The hyphenator for lang (a code such as ENG, PTB or en_US), or None.
+
+    A dictionary already on this computer comes first. Without one, PyHyphen downloads one, which takes the
+    code of its folder in the LibreOffice repository ('en', 'de', 'fr_FR'). That is tried once per run for each
+    language, whether it works or not; the download is recorded under its locales (en_US, en_GB, ...), which later
+    runs find installed. Asking PyHyphen for a folder code like 'en' again would download it again, as it is never
+    recorded as such.
+    """
+    language = _hyphenation_language(lang)
+    return _hyphenator(*language) if language else None
+
+
+@functools.lru_cache(maxsize=None)
+def _hyphenator(base: str, preferred: str):
+    installed = sorted((code for code in installed_hyphenation() if code.split('_')[0] == base),
+                       key=lambda code: (code != preferred, code))
+    folders = sorted((code for code in HYPHENATOR_LANGUAGES if code.split('_')[0] == base),
+                     key=lambda code: (code not in (preferred, base), code))
+    code = installed[0] if installed else (folders[0] if folders else None)
+    if code is None:
+        return None
+    try:
+        return Hyphenator(code)
+    except Exception as e:
+        logger.warning(f'No hyphenation dictionary for {base} ({code}): {e}')
         return None
 
 # @functools.lru_cache(maxsize = 1024, typed = True)

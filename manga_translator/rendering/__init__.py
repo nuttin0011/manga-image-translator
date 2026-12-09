@@ -250,14 +250,22 @@ async def dispatch(
     text_render.set_font(font_path)
     text_regions = list(filter(lambda region: region.translation, text_regions))
 
-    # Vertical source text set horizontally: in place of the source text, shaped like it, inside its box
-    text_regions = place_text.render_in_place(img, text_regions, font_size_fixed, font_size_offset,
-                                              minimum_font_size(img, font_size_minimum), hyphenate, line_spacing,
-                                              disable_font_border, render_mask,
-                                              lambda region: fg_bg_compare(*region.get_font_colors()))
+    # Resize regions that are too small (the ones set below, in their old layout)
+    later = [region for region in text_regions if not place_text.handles(region)]
+    dst_points_list = resize_regions_to_font_size(img, later, font_size_fixed, font_size_offset, font_size_minimum)
 
-    # Resize regions that are too small
-    dst_points_list = resize_regions_to_font_size(img, text_regions, font_size_fixed, font_size_offset, font_size_minimum)
+    # Vertical source text set horizontally: in place of the source text, shaped like it, inside its box,
+    # keeping off where the regions below will be drawn
+    left = place_text.render_in_place(img, text_regions, font_size_fixed, font_size_offset,
+                                      minimum_font_size(img, font_size_minimum), hyphenate, line_spacing,
+                                      disable_font_border, render_mask,
+                                      lambda region: fg_bg_compare(*region.get_font_colors()),
+                                      [place_text.drawn_rect(r, d) for r, d in zip(later, dst_points_list)])
+    handed_back = [region for region in left if not any(region is r for r in later)]
+    if handed_back:  # ones it could not draw
+        dst_points_list += resize_regions_to_font_size(img, handed_back, font_size_fixed, font_size_offset,
+                                                       font_size_minimum)
+    text_regions = later + handed_back
 
     # TODO: Maybe remove intersections
 
