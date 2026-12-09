@@ -37,7 +37,11 @@ class Pipeline:
         translator.pop('gpt_config')
 
     def _llm_args(self, settings, command, log_callback):
-        """Start the local LLM server a job needs; its settings go to the backend as variables."""
+        """Start the local LLM server a job needs; its settings go to the backend as variables. None: do not run."""
+        problem = local_llm.refine_problem(settings)
+        if problem:
+            log_callback("ERROR", problem)
+            return None
         if not self.llm_servers.prepare(settings, log_callback):
             return None
         pages = local_llm.context_pages(settings)

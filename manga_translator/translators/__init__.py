@@ -25,7 +25,7 @@ from .qwen2 import Qwen2Translator, Qwen2BigTranslator
 from .groq import GroqTranslator
 from .gemini import GeminiTranslator
 from .gemini_2stage import Gemini2StageTranslator
-from .custom_openai import CustomOpenAiTranslator
+from .custom_openai import CustomOpenAiTranslator, refine_chain_problem
 from .atlascloud import AtlasCloudTranslator
 from .api_route import ApiRouteTranslator
 from ..config import Translator, TranslatorConfig, TranslatorChain
@@ -85,7 +85,16 @@ def get_translator(key: Translator, *args, **kwargs) -> CommonTranslator:
 
 prepare_selective_translator(get_translator)
 
+def _give_source(translator: CommonTranslator, source: List[str], chain: TranslatorChain, step: int) -> None:
+    """A translator that can use it (custom_openai refining a draft) gets the chain's source text beside its input."""
+    if hasattr(translator, 'set_source'):
+        translator.set_source(source if step > 0 else None, chain.langs[step - 1] if step > 0 else None)
+
+
 async def prepare(chain: TranslatorChain):
+    problem = refine_chain_problem(chain.chain)
+    if problem:
+        raise ValueError(problem)
     for key, tgt_lang in chain.chain:
         translator = get_translator(key)
         translator.supports_languages('auto', tgt_lang, fatal=True)
@@ -97,11 +106,12 @@ async def dispatch(chain: TranslatorChain, queries: List[str], translator_config
     if not queries:
         return queries
 
+    source = list(queries)
     if chain.target_lang is not None:
         text_lang = ISO_639_1_TO_VALID_LANGUAGES.get(langid.classify('\n'.join(queries))[0])
         translator = None
         flag=0
-        for key, lang in chain.chain:           
+        for key, lang in chain.chain:
             #if text_lang == lang:
                 #translator = get_translator(key)
             #if translator is None:
@@ -111,6 +121,7 @@ async def dispatch(chain: TranslatorChain, queries: List[str], translator_config
                 pass
             if translator_config:
                 translator.parse_args(translator_config)
+            _give_source(translator, source, chain, flag)
             if key == "gemini_2stage" or key == "chatgpt_2stage":
                 queries = await translator.translate('auto', chain.langs[flag], queries, args)
             else:
@@ -120,12 +131,13 @@ async def dispatch(chain: TranslatorChain, queries: List[str], translator_config
         return queries
     if args is not None:
         args['translations'] = {}
-    for key, tgt_lang in chain.chain:
+    for step, (key, tgt_lang) in enumerate(chain.chain):
         translator = get_translator(key)
         if isinstance(translator, OfflineTranslator):
             await translator.load('auto', tgt_lang, device)
         if translator_config:
             translator.parse_args(translator_config)
+        _give_source(translator, source, chain, step)
         if key == "gemini_2stage" or key == "chatgpt_2stage":
             queries = await translator.translate('auto', tgt_lang, queries, args)
         else:

@@ -1183,8 +1183,11 @@ class MangaTranslator:
         )
 
     def _give_llm_prev_context(self, config: Config) -> None:
-        """custom_openai: send the last context_size pages' translations along, as chatgpt does."""
-        if config.translator.translator != Translator.custom_openai or self.context_size <= 0:
+        """custom_openai, alone or as a chain step: send the last context_size pages' translations along, as chatgpt does.
+
+        With a chain the main translator is whatever the config left there, so the chain's steps decide.
+        """
+        if self.context_size <= 0 or Translator.custom_openai not in config.translator.translator_gen.translators:
             return
         prev_ctx = self._build_prev_context()
         get_translator(Translator.custom_openai).set_prev_context(prev_ctx)

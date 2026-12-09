@@ -57,6 +57,7 @@ CUSTOM_OPENAI_TIMEOUT = os.getenv('CUSTOM_OPENAI_TIMEOUT', '')  # seconds to wai
 CUSTOM_OPENAI_MAX_LINES = os.getenv('CUSTOM_OPENAI_MAX_LINES', '')  # most lines per request (empty: no limit)
 CUSTOM_OPENAI_TEMPERATURE = os.getenv('CUSTOM_OPENAI_TEMPERATURE', '')  # overrides the gpt_config temperature
 CUSTOM_OPENAI_UNLOAD = os.getenv('CUSTOM_OPENAI_UNLOAD', '')  # 1: free the model from an Ollama server after translating
+CUSTOM_OPENAI_MODE = os.getenv('CUSTOM_OPENAI_MODE', '')  # refine: polish the chain step before it, with the source beside it
 
 # API Route
 API_ROUTE_API_KEY = os.getenv('API_ROUTE_API_KEY', '')

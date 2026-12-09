@@ -1,5 +1,7 @@
 """Processing Mode: how a job walks through its pages, and which way Automatic picks."""
 
+from dataclasses import dataclass
+
 AUTOMATIC = 'Automatic'
 PAGE_BY_PAGE = 'Page by page'      # one backend run; every model stays loaded (was "High VRAM")
 PAGE_GROUPS = 'Page groups'        # a fresh backend run every N pages (was "Low VRAM")
@@ -19,12 +21,25 @@ def normalize_mode(value) -> str:
     return LEGACY_MODES.get(text, text)
 
 
-def job_translators(settings: dict) -> list[str]:
-    """The translators a job uses: the chain's steps when the chain is on, else the one translator."""
+@dataclass(frozen=True)
+class Step:
+    """One translation step of a job: a translator and the language it translates into (a code: ENG)."""
+    translator: str
+    lang: str
+
+
+def job_steps(settings: dict) -> list[Step]:
+    """A job's translation steps: the chain's when the chain is on, else the one translator into the target language."""
     chain = settings.get('translator_chain') or ''
     if settings.get('enable_translator_chain') and chain:
-        return [step.split(':')[0].strip() for step in chain.split(';') if step.strip()]
-    return [settings.get('translator', '')]
+        parts = [step.partition(':') for step in chain.split(';') if step.strip()]
+        return [Step(name.strip(), lang.strip()) for name, _, lang in parts]
+    return [Step(str(settings.get('translator') or ''), str(settings.get('target_lang') or 'ENG'))]
+
+
+def job_translators(settings: dict) -> list[str]:
+    """The translators a job uses: the chain's steps when the chain is on, else the one translator."""
+    return [step.translator for step in job_steps(settings)]
 
 
 def resolve_mode(selected, settings: dict, vram_gb: float) -> str:

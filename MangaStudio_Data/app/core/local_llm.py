@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from typing import Callable, Optional
 from urllib.parse import urlsplit
 
-from app.core.processing_mode import job_translators
+from app.core.processing_mode import Step, job_steps, job_translators
 
 LLM_TRANSLATOR = 'custom_openai'
 SERVERS = {'Ollama': 'http://localhost:11434/v1', 'LM Studio': 'http://localhost:1234/v1', 'Custom': ''}
@@ -30,10 +30,31 @@ UNLOAD_TIMEOUT_S = 30.0
 UNLOAD_WAIT_S = 15.0  # how long a freed model may take to leave memory before a run goes on anyway
 BYTES_PER_GIB = 1024 ** 3  # nvidia-smi's GB, so the two can be subtracted
 HTTP_ERRORS = (OSError, ValueError, http.client.HTTPException)  # a server down, an odd answer, a cut-off body
+# LLM mode. Translate: the LLM translates what it gets. Refine: it polishes the draft of the chain step before it,
+# with the source text beside it, in the draft's own language.
+MODE_TRANSLATE, MODE_REFINE = 'translate', 'refine'
+MODES = (MODE_TRANSLATE, MODE_REFINE)
+PROMPT_KEYS = {MODE_TRANSLATE: 'llm_prompt_translate', MODE_REFINE: 'llm_prompt_refine'}  # each mode's last prompt
+DEFAULT_REFINE_PROMPT = 'refine-ja-en.yaml'
 DEFAULTS = {
     'llm_server': 'Ollama', 'llm_url': SERVERS['Ollama'], 'llm_model': '', 'llm_device': 'GPU',
     'llm_free_vram': True, 'llm_context_pages': 1, 'llm_timeout': 300, 'llm_max_lines': 20, 'llm_temperature': '',
+    'llm_mode': MODE_TRANSLATE,
 }
+# A Refine request and the built-in Refine prompt, as custom_openai has them (refine_prompt, REFINE_SYSTEM_TEMPLATE);
+# a test keeps the two the same
+REFINE_SOURCE_HEADER = 'Source text, for reference:'
+REFINE_DRAFT_HEADER = 'Draft to polish:'
+BUILT_IN_REFINE_PROMPT = (
+    'You are an editor for manga that another translator has already translated into {to_lang}.\n'
+    'Each request has the source lines, numbered 1. 2. ..., and the draft lines in {to_lang}, numbered <|1|> <|2|> ...; '
+    'each line is one speech bubble or caption.\n'
+    'Rewrite each draft line as natural {to_lang} that fits the character speaking, keeping the meaning of its source line.\n'
+    'The draft is already in {to_lang}: do not translate it into any other language. Do not add or leave out anything.\n'
+    'Fix pronouns the draft got wrong (he/she, I/you) from the source and from the other lines.\n'
+    'Keep names and honorifics as they are.\n'
+    'Reply with exactly the draft\'s numbered lines, one for each draft line, and nothing else.'
+)
 Log = Callable[[str, str], None]
 
 
@@ -54,6 +75,41 @@ def llm_settings(settings: dict) -> dict:
 
 def uses_llm(settings: dict) -> bool:
     return LLM_TRANSLATOR in job_translators(settings)
+
+
+def llm_mode(settings: dict) -> str:
+    mode = llm_settings(settings)['llm_mode']
+    return mode if mode in MODES else MODE_TRANSLATE
+
+
+def llm_steps(settings: dict) -> tuple[Optional[Step], Optional[Step]]:
+    """(the step before the LLM's, the LLM's step): where its draft comes from and where it writes; None for none."""
+    steps = job_steps(settings)
+    index = next((i for i, step in enumerate(steps) if step.translator == LLM_TRANSLATOR), None)
+    if index is None:
+        return None, None
+    return (steps[index - 1] if index > 0 else None), steps[index]
+
+
+def refine_problem(settings: dict) -> str:
+    """Why a job cannot run the LLM in Refine mode, for the log; '' when it can, or when it does not refine."""
+    if not uses_llm(settings) or llm_mode(settings) != MODE_REFINE:
+        return ''
+    draft, llm = llm_steps(settings)
+    if draft is None:
+        return ('LLM mode Refine needs a translator before custom_openai: turn on Enable Translator Chain and put one '
+                'first (e.g. sugoi to English), or switch the LOCAL LLM card to Translate.')
+    if draft.lang != llm.lang:
+        return (f'LLM mode Refine polishes the draft in its own language, but {draft.translator} translates to '
+                f'{draft.lang} and custom_openai to {llm.lang}: give both the same language, or switch to Translate.')
+    return ''
+
+
+def refine_request(sources: list, drafts: list) -> str:
+    """A Refine request as custom_openai builds it: the source lines numbered 1. 2. ..., then the draft <|1|> ..."""
+    source_lines = '\n'.join(f'{i}. {" ".join(str(text).split())}' for i, text in enumerate(sources, 1))
+    draft_lines = '\n'.join(f'<|{i}|>{text}' for i, text in enumerate(drafts, 1))
+    return f'{REFINE_SOURCE_HEADER}\n{source_lines}\n\n{REFINE_DRAFT_HEADER}\n{draft_lines}'
 
 
 def ollama_root(url: str) -> str:
@@ -140,23 +196,44 @@ def backend_env(settings: dict) -> dict:
         'CUSTOM_OPENAI_MAX_LINES': str(s['llm_max_lines']),
         'CUSTOM_OPENAI_TEMPERATURE': str(s['llm_temperature']).strip(),
         'CUSTOM_OPENAI_UNLOAD': '1' if s['llm_free_vram'] else '',
+        'CUSTOM_OPENAI_MODE': llm_mode(s),
     }
 
 
-def prompt_presets(configs_dir: str) -> list:
-    """The prompt files a user can pick, by file name."""
-    files = glob.glob(os.path.join(configs_dir, '*.yaml')) + glob.glob(os.path.join(configs_dir, '*.yml'))
-    return sorted(os.path.basename(f) for f in files)
-
-
-def system_prompt(preset_path: str, to_lang: str) -> str:
-    """The system prompt a preset gives custom_openai (its 'ollama' section first, as the backend reads it)."""
+def _preset_value(preset_path: str, key: str, default=None):
+    """A key of a prompt file, its 'ollama' section first, as the backend reads it."""
     import yaml
 
     with open(preset_path, encoding='utf-8') as f:
         data = yaml.safe_load(f) or {}
     section = data.get('ollama') if isinstance(data.get('ollama'), dict) else {}
-    template = section.get('chat_system_template') or data.get('chat_system_template') or ''
+    value = section.get(key)
+    return value if value is not None else data.get(key, default)
+
+
+def prompt_mode(preset_path: str) -> str:
+    """The LLM mode a prompt file is for: "mode: refine" in it, else translate (also for a file it cannot read)."""
+    import yaml
+
+    try:
+        value = _preset_value(preset_path, 'mode', '')
+    except (OSError, AttributeError, yaml.YAMLError):
+        return MODE_TRANSLATE
+    return MODE_REFINE if str(value).strip().lower() == MODE_REFINE else MODE_TRANSLATE
+
+
+def prompt_presets(configs_dir: str, mode: Optional[str] = None) -> list:
+    """The prompt files a user can pick, by file name; with a mode, only the ones for that LLM mode."""
+    files = glob.glob(os.path.join(configs_dir, '*.yaml')) + glob.glob(os.path.join(configs_dir, '*.yml'))
+    names = sorted(os.path.basename(f) for f in files)
+    if mode is None:
+        return names
+    return [name for name in names if prompt_mode(os.path.join(configs_dir, name)) == mode]
+
+
+def system_prompt(preset_path: str, to_lang: str) -> str:
+    """The system prompt a preset gives custom_openai (its 'ollama' section first, as the backend reads it)."""
+    template = _preset_value(preset_path, 'chat_system_template') or ''
     return str(template).replace('{to_lang}', to_lang).strip()
 
 
@@ -165,10 +242,7 @@ def preset_temperature(preset_path: str, default: float = 0.5) -> float:
     import yaml
 
     try:
-        with open(preset_path, encoding='utf-8') as f:
-            data = yaml.safe_load(f) or {}
-        section = data.get('ollama') if isinstance(data.get('ollama'), dict) else {}
-        return float(section.get('temperature', data.get('temperature', default)))
+        return float(_preset_value(preset_path, 'temperature', default))
     except (OSError, ValueError, TypeError, AttributeError, yaml.YAMLError):
         return default
 
@@ -186,10 +260,14 @@ def api_key(project_dir: str) -> str:
 
 
 def try_translation(base_url: str, model: str, prompt: str, text: str, timeout: float = 120.0,
-                    temperature: float = 0.5, key: str = 'ollama') -> str:
-    """Translate one line the way the backend asks, to check the server, model and prompt before a job."""
+                    temperature: float = 0.5, key: str = 'ollama', draft: Optional[str] = None) -> str:
+    """Translate one line the way the backend asks, to check the server, model and prompt before a job.
+
+    draft: Refine mode, which polishes this draft of text instead.
+    """
+    content = refine_request([text], [draft]) if draft is not None else f'<|1|>{text}'
     body = {'model': model, 'temperature': temperature,
-            'messages': [{'role': 'system', 'content': prompt}, {'role': 'user', 'content': f'<|1|>{text}'}]}
+            'messages': [{'role': 'system', 'content': prompt}, {'role': 'user', 'content': content}]}
     request = urllib.request.Request(
         check_url(base_url).rstrip('/') + '/chat/completions', data=json.dumps(body).encode('utf-8'),
         headers={'Content-Type': 'application/json', 'Authorization': f'Bearer {key}'})

@@ -14,9 +14,13 @@ from PySide6.QtWidgets import (
 )
 
 from app.core import local_llm
+from app.core.local_llm import MODE_REFINE, MODE_TRANSLATE
+from app.ui import llm_mode
 
-BUILT_IN_PROMPT = '(built-in prompt)'
+BUILT_IN_PROMPT = llm_mode.BUILT_IN_LABELS[MODE_TRANSLATE]
 DEFAULT_TEST_LINE = '先輩、待ってください！'
+DEFAULT_TEST_DRAFT = 'Senior, please wait!'
+DEFAULT_PROMPTS = {MODE_TRANSLATE: 'manga-ja-en.yaml', MODE_REFINE: local_llm.DEFAULT_REFINE_PROMPT}
 FALLBACK_PROMPT = ('Translate each numbered line into natural {to_lang}. '
                    'Reply with exactly the same numbered lines and nothing else.')
 OK_COLOR, BAD_COLOR, WAIT_COLOR, BUSY_COLOR = '#71d4db', '#e57373', '#a0a0a0', '#e0a84f'
@@ -57,6 +61,9 @@ class LocalLlmCard(QFrame):
         self._refresh_id = 0  # a slow answer from a server the user has left is ignored
         self.busy_reason: Optional[str] = None  # set while a job or the visual test uses the GPU
         self._testing = False
+        self.mode = MODE_TRANSLATE
+        self._prompts = {MODE_TRANSLATE: '', MODE_REFINE: ''}  # each mode's prompt file; '' is the built-in one
+        self._job: dict = {}  # the job's translator, chain and target language, for the mode's status
         self.setObjectName('localLlmCard')
         self.setStyleSheet('#localLlmCard { border: 1px solid #3a3a3a; border-radius: 6px; }')
         layout = QVBoxLayout(self)
@@ -66,11 +73,13 @@ class LocalLlmCard(QFrame):
         self._build_server(layout)
         self._build_model(layout)
         self._build_device(layout)
+        self._build_mode(layout)
         self._build_prompt(layout)
         self._build_advanced(layout)
         self._build_test(layout)
         self._models_ready.connect(self._show_models)
         self._test_done.connect(self._on_test_done)
+        self._update_mode_view()
 
     # --- building -------------------------------------------------------------------------------------------
 
@@ -142,6 +151,20 @@ class LocalLlmCard(QFrame):
                   tooltip='ได้ผลเต็มที่กับ Processing Mode = Stage by stage (Automatic เลือกให้เอง) · '
                           'Page by page จะปลดและโหลดใหม่ทุกหน้า (ช้าลง) · ใช้ได้กับ Ollama')
 
+    def _build_mode(self, layout: QVBoxLayout) -> None:
+        container, self.mode_group = self._segmented(list(local_llm.MODES), llm_mode.MODE_LABELS)
+        self.mode_group.buttonClicked.connect(self._on_mode_clicked)
+        self._row(layout, 'LLM mode:', container,
+                  tooltip='Translate: LLM แปลเอง · Refine: ขั้นก่อนหน้าในเชนแปลร่างไว้ '
+                          'แล้ว LLM ขัดเกลาคำแปลโดยดูต้นฉบับด้วย')
+        self.mode_hint = _hint('')
+        layout.addWidget(self.mode_hint)
+        self.chain_status = QLabel('')
+        self.chain_status.setWordWrap(True)
+        self.chain_status.setTextFormat(Qt.TextFormat.RichText)
+        self.chain_status.hide()
+        layout.addWidget(self.chain_status)
+
     def _build_prompt(self, layout: QVBoxLayout) -> None:
         self.prompt_combo = QComboBox()
         self.prompt_combo.currentIndexChanged.connect(self._on_prompt_chosen)
@@ -150,9 +173,12 @@ class LocalLlmCard(QFrame):
         new.clicked.connect(self._new_prompt)
         self._row(layout, 'Prompt:', self.prompt_combo, edit, new,
                   tooltip='คำสั่งที่ส่งให้ LLM ก่อนข้อความ · ไฟล์ .yaml ใน MangaStudio_Data/gpt_configs')
+        self.prompt_hint = _hint('')
+        layout.addWidget(self.prompt_hint)
         self.context_spin = _number_box(0, 3)
         self.context_spin.valueChanged.connect(lambda v: self._emit('llm_context_pages', v))
-        self._row(layout, 'Context pages:', self.context_spin, _hint('ส่งคำแปลของหน้าก่อน ๆ ให้ LLM ดูด้วย'))
+        self.context_hint = _hint('')
+        self._row(layout, 'Context pages:', self.context_spin, self.context_hint)
 
     def _build_advanced(self, layout: QVBoxLayout) -> None:
         toggle = QToolButton()
@@ -192,6 +218,14 @@ class LocalLlmCard(QFrame):
         self.test_button = QPushButton('Translate')
         self.test_button.clicked.connect(self.run_test)
         self._row(layout, 'Test:', self.test_edit, self.test_button, tooltip='ลองแปลหนึ่งบรรทัดก่อนรันทั้งโฟลเดอร์')
+        self.draft_edit = QLineEdit(DEFAULT_TEST_DRAFT)
+        self.draft_edit.setPlaceholderText('คำแปลร่าง')
+        self.draft_row = QWidget()  # Refine only: the draft the step before the LLM would have written
+        draft_layout = QVBoxLayout(self.draft_row)
+        draft_layout.setContentsMargins(0, 0, 0, 0)
+        self._row(draft_layout, 'Draft:', self.draft_edit, tooltip='คำแปลร่างจากขั้นก่อนหน้า ที่จะให้ LLM ขัดเกลา')
+        self.draft_row.hide()
+        layout.addWidget(self.draft_row)
         self.busy_note = _hint('')
         self.busy_note.setStyleSheet(f'color: {BUSY_COLOR}; font-size: 9pt;')
         self.busy_note.hide()
@@ -203,8 +237,9 @@ class LocalLlmCard(QFrame):
     # --- values ---------------------------------------------------------------------------------------------
 
     def _inputs(self) -> list:
-        return [self.server_group, self.device_group, self.url_edit, self.model_combo, self.free_vram,
-                self.prompt_combo, self.context_spin, self.timeout_spin, self.lines_spin, self.temperature_edit]
+        return [self.server_group, self.device_group, self.mode_group, self.url_edit, self.model_combo,
+                self.free_vram, self.prompt_combo, self.context_spin, self.timeout_spin, self.lines_spin,
+                self.temperature_edit]
 
     def load(self, settings: dict) -> None:
         """Show a job's settings without sending them back as changes."""
@@ -214,10 +249,13 @@ class LocalLlmCard(QFrame):
         try:
             self._check(self.server_group, s['llm_server'])
             self._check(self.device_group, s['llm_device'])
+            self.mode = local_llm.llm_mode(settings)
+            self._check(self.mode_group, self.mode)
             self.url_edit.setText(str(s['llm_url']))
             self._fill_models(self.models, str(s['llm_model']))
             self.free_vram.setChecked(bool(s['llm_free_vram']))
-            self._fill_prompts(str(settings.get('gpt_config') or ''))
+            self._prompts = self._remembered_prompts(settings)
+            self._fill_prompts(self._prompts[self.mode])
             self.context_spin.setValue(int(s['llm_context_pages']))
             self.timeout_spin.setValue(int(s['llm_timeout']))
             self.lines_spin.setValue(int(s['llm_max_lines']))
@@ -225,8 +263,29 @@ class LocalLlmCard(QFrame):
         finally:
             for widget in self._inputs():
                 widget.blockSignals(False)
+        self._job = dict(settings)
         self._update_device_choice()
         self._update_fit()
+        self._update_mode_view()
+
+    def _remembered_prompts(self, settings: dict) -> dict:
+        """Each mode's prompt: the job's prompt file for its mode, the saved one for the other mode.
+
+        A job saved before LLM mode existed has no saved Refine prompt: it starts on the shipped Refine preset.
+        """
+        prompts = {}
+        for mode, key in local_llm.PROMPT_KEYS.items():
+            saved = settings.get(key)
+            prompts[mode] = str(saved) if saved is not None else self._default_prompt(mode)
+        prompts[self.mode] = str(settings.get('gpt_config') or '')
+        return prompts
+
+    def _default_prompt(self, mode: str) -> str:
+        """Refine starts on the shipped Refine preset, if it is there; Translate on the built-in prompt, as before."""
+        if mode != MODE_REFINE:
+            return ''
+        name = DEFAULT_PROMPTS[MODE_REFINE]
+        return name if os.path.isfile(self._prompt_path(name)) else ''
 
     def values(self) -> dict:
         """The settings as the card shows them."""
@@ -236,9 +295,23 @@ class LocalLlmCard(QFrame):
             'llm_model': model if model is not None else '', 'llm_device': self._checked(self.device_group),
             'llm_free_vram': self.free_vram.isChecked(), 'llm_context_pages': self.context_spin.value(),
             'llm_timeout': self.timeout_spin.value(), 'llm_max_lines': self.lines_spin.value(),
-            'llm_temperature': self.temperature_edit.text().strip(),
+            'llm_temperature': self.temperature_edit.text().strip(), 'llm_mode': self.mode,
             'gpt_config': self.prompt_combo.currentData() or '',
+            **{key: self._prompts[mode] for mode, key in local_llm.PROMPT_KEYS.items()},
         }
+
+    def set_job(self, settings: dict) -> None:
+        """The job's translator, chain and target language changed: say what they mean for the LLM mode.
+
+        While the card was hidden the GPT Config File box could change the prompt: the mode takes that one.
+        """
+        self._job = dict(settings)
+        gpt_config = settings.get('gpt_config')
+        if gpt_config is not None and str(gpt_config) != self._prompts[self.mode]:
+            self._prompts[self.mode] = str(gpt_config)
+            self._fill_prompts(self._prompts[self.mode])
+            self._emit(local_llm.PROMPT_KEYS[self.mode], self._prompts[self.mode])
+        self._update_mode_view()
 
     @staticmethod
     def _check(group: QButtonGroup, value: str) -> None:
@@ -281,8 +354,40 @@ class LocalLlmCard(QFrame):
         self._emit('llm_model', self.model_combo.currentData() or '')
         self._update_fit()
 
+    def _on_mode_clicked(self, button: QPushButton) -> None:
+        mode = button.property('value')
+        if mode == self.mode:
+            return
+        self.mode = mode
+        self._emit('llm_mode', mode)
+        self._fill_prompts(self._prompts[mode])
+        self._emit('gpt_config', self._prompts[mode])  # the job sends the prompt of the mode it runs in
+        self._update_mode_view()
+
     def _on_prompt_chosen(self, _index: int) -> None:
-        self._emit('gpt_config', self.prompt_combo.currentData() or '')
+        name = self.prompt_combo.currentData() or ''
+        self._prompts[self.mode] = name
+        self._emit(local_llm.PROMPT_KEYS[self.mode], name)
+        self._emit('gpt_config', name)
+
+    def _out_language(self) -> str:
+        """The language the LLM writes in: its chain step's, else the job's target language."""
+        return llm_mode.out_language(self._job, self.target_language() or 'English')
+
+    def _update_mode_view(self) -> None:
+        """The hints, the chain status, the prompt list's note and the test row follow the LLM mode."""
+        refine = self.mode == MODE_REFINE
+        self.mode_hint.setText(llm_mode.mode_hint(self.mode, self._out_language()))
+        status = llm_mode.chain_status({**self._job, 'llm_mode': self.mode})
+        if status.kind:
+            self.chain_status.setText(llm_mode.status_html(status))
+            self.chain_status.setStyleSheet(llm_mode.status_style(status))
+        self.chain_status.setVisible(bool(status.kind))
+        self.prompt_hint.setText(llm_mode.prompt_hint(self.mode))
+        self.context_hint.setText(llm_mode.CONTEXT_HINTS[self.mode])
+        self.test_button.setText(llm_mode.TEST_BUTTONS[self.mode])
+        self.test_edit.setPlaceholderText('ต้นฉบับ' if refine else 'ข้อความทดสอบ')
+        self.draft_row.setVisible(refine)
 
     def _on_temperature_edited(self) -> None:
         text = self.temperature_edit.text().strip()
@@ -360,14 +465,19 @@ class LocalLlmCard(QFrame):
     # --- prompts ----------------------------------------------------------------------------------------------
 
     def _fill_prompts(self, chosen: str) -> None:
-        """List the prompt files and select one, quietly: the caller decides whether it is a change."""
+        """List the LLM mode's prompt files and select one, quietly: the caller decides whether it is a change."""
         blocked = self.prompt_combo.blockSignals(True)
         self.prompt_combo.clear()
-        self.prompt_combo.addItem(BUILT_IN_PROMPT, '')
-        for name in local_llm.prompt_presets(self.configs_dir):
+        self.prompt_combo.addItem(llm_mode.BUILT_IN_LABELS[self.mode], '')
+        for name in local_llm.prompt_presets(self.configs_dir, self.mode):
             self.prompt_combo.addItem(name, name)
         if chosen and self.prompt_combo.findData(chosen) < 0:
-            self.prompt_combo.addItem(f'{chosen} (ไม่พบไฟล์)', chosen)
+            path = self._prompt_path(chosen)
+            if os.path.isfile(path):  # the job names the other mode's file: custom_openai uses its built-in prompt
+                note = f'สำหรับโหมด {llm_mode.MODE_NAMES[local_llm.prompt_mode(path)]}'
+            else:
+                note = 'ไม่พบไฟล์'
+            self.prompt_combo.addItem(f'{chosen} ({note})', chosen)
         self.prompt_combo.setCurrentIndex(max(0, self.prompt_combo.findData(chosen)))
         self.prompt_combo.blockSignals(blocked)
 
@@ -396,16 +506,23 @@ class LocalLlmCard(QFrame):
         if os.path.exists(path):
             QMessageBox.warning(self, 'New prompt', f'มีไฟล์ {name} อยู่แล้ว')
             return
-        template = self._prompt_path(self.prompt_combo.currentData() or 'manga-ja-en.yaml')
+        template = self._prompt_path(self.prompt_combo.currentData() or DEFAULT_PROMPTS[self.mode])
         os.makedirs(self.configs_dir, exist_ok=True)
-        if os.path.isfile(template):
+        if os.path.isfile(template) and local_llm.prompt_mode(template) == self.mode:
             shutil.copyfile(template, path)
         else:
             with open(path, 'w', encoding='utf-8') as f:
-                f.write(f'chat_system_template: >\n  {FALLBACK_PROMPT}\n')
+                f.write(self._blank_prompt())
         self._fill_prompts(name)
-        self._emit('gpt_config', name)
+        self._on_prompt_chosen(self.prompt_combo.currentIndex())
         self._open_in_editor(path)
+
+    def _blank_prompt(self) -> str:
+        """A new prompt file for the LLM mode, when there is no file of that mode to copy."""
+        if self.mode != MODE_REFINE:
+            return f'chat_system_template: >\n  {FALLBACK_PROMPT}\n'
+        body = '\n'.join(f'  {line}' for line in local_llm.BUILT_IN_REFINE_PROMPT.splitlines())
+        return f"mode: {MODE_REFINE}\n\nchat_system_template: |\n{body}\n"
 
     # --- test -------------------------------------------------------------------------------------------------
 
@@ -426,21 +543,34 @@ class LocalLlmCard(QFrame):
             self._show_test_result(self.busy_reason, False)
             return
         settings, text = self.values(), self.test_edit.text().strip()
-        if not settings['llm_model'] or not text:
-            self._show_test_result('เลือกโมเดล (กด Check) และพิมพ์ข้อความก่อน', False)
+        refine = self.mode == MODE_REFINE
+        draft = self.draft_edit.text().strip() if refine else None
+        if not settings['llm_model'] or not text or draft == '':
+            words = 'ต้นฉบับกับคำแปลร่าง' if refine else 'ข้อความ'
+            self._show_test_result(f'เลือกโมเดล (กด Check) และพิมพ์{words}ก่อน', False)
             return
-        to_lang = self.target_language() or 'English'
-        name = settings['gpt_config']
         try:
-            prompt = local_llm.system_prompt(self._prompt_path(name), to_lang) if name else ''
+            prompt = self._test_prompt(settings['gpt_config'], self._out_language())
         except (OSError, ValueError) as error:
             self._show_test_result(f'อ่านไฟล์ Prompt ไม่ได้: {error}', False)
             return
-        prompt = prompt or FALLBACK_PROMPT.replace('{to_lang}', to_lang)
         temperature = self._test_temperature(settings)
         self._set_testing(True)
-        self._show_test_result('กำลังแปล... (ต้องโหลดโมเดลก่อน)', True)  # the button comes back when it is done
-        threading.Thread(target=self._translate, args=(settings, prompt, text, temperature), daemon=True).start()
+        doing = 'กำลังขัดเกลา...' if refine else 'กำลังแปล...'
+        self._show_test_result(f'{doing} (ต้องโหลดโมเดลก่อน)', True)  # the button comes back when it is done
+        threading.Thread(target=self._translate, args=(settings, prompt, text, temperature, draft),
+                         daemon=True).start()
+
+    def _test_prompt(self, name: str, to_lang: str) -> str:
+        """The system prompt the job would send: the prompt file's when it is for this LLM mode, else the built-in."""
+        path = self._prompt_path(name) if name else ''
+        if path and not os.path.isfile(path):
+            raise OSError(f'ไม่พบไฟล์ {name}')
+        prompt = ''
+        if path and local_llm.prompt_mode(path) == self.mode:
+            prompt = local_llm.system_prompt(path, to_lang)
+        built_in = local_llm.BUILT_IN_REFINE_PROMPT if self.mode == MODE_REFINE else FALLBACK_PROMPT
+        return prompt or built_in.replace('{to_lang}', to_lang)
 
     def _test_temperature(self, settings: dict) -> float:
         """The temperature a job would use: the box, else the prompt file's, else the backend default."""
@@ -450,22 +580,26 @@ class LocalLlmCard(QFrame):
             name = settings['gpt_config']
             return local_llm.preset_temperature(self._prompt_path(name)) if name else 0.5
 
-    def _translate(self, settings: dict, prompt: str, text: str, temperature: float) -> None:
+    def _translate(self, settings: dict, prompt: str, text: str, temperature: float,
+                   draft: Optional[str] = None) -> None:
         """Worker thread: always answers through _test_done, so the button comes back; frees the model first."""
         try:
-            reply, ok = self._test_translation(settings, prompt, text, temperature)
+            reply, ok = self._test_translation(settings, prompt, text, temperature, draft)
         except Exception as error:
             reply, ok = f'แปลไม่ได้: {error}', False
         self._free_after_test(settings)
         self._test_done.emit(reply, ok)
 
-    def _test_translation(self, settings: dict, prompt: str, text: str, temperature: float) -> tuple:
+    def _test_translation(self, settings: dict, prompt: str, text: str, temperature: float,
+                          draft: Optional[str] = None) -> tuple:
+        """draft: Refine mode, which polishes it with text as the source."""
         server = self.servers.for_settings(settings)
         if server is not None and not server.ensure_running(self.log):
             return 'เปิด Ollama ไม่ได้ (ดู Log)', False
         reply = local_llm.try_translation(
             local_llm.server_url(settings), settings['llm_model'], prompt, text,
-            timeout=float(settings['llm_timeout']), temperature=temperature, key=local_llm.api_key(self.project_dir))
+            timeout=float(settings['llm_timeout']), temperature=temperature, key=local_llm.api_key(self.project_dir),
+            draft=draft)
         return reply, True
 
     def _free_after_test(self, settings: dict) -> None:

@@ -1594,7 +1594,7 @@ class TranslatorStudioApp(QMainWindow):
                 new_value = self._get_value_from_widget(key, widget)
             self.current_settings[key] = new_value
             print(f"[Settings] Updated '{key}' to: {new_value}")
-            if key in ('enable_translator_chain', 'translator_chain'):
+            if key in ('enable_translator_chain', 'translator_chain', 'target_lang'):
                 self._update_llm_card_visibility()
 
     def _on_translator_changed(self, translator_name: str):
@@ -1648,7 +1648,10 @@ class TranslatorStudioApp(QMainWindow):
                 entry.setText(value)
 
     def _update_llm_card_visibility(self) -> None:
-        """Show the card when custom_openai translates, alone or as a chain step; it then owns the prompt box."""
+        """Show the card when custom_openai translates, alone or as a chain step; it then owns the prompt box.
+
+        The card also hears the job's steps, for what its LLM mode says about them.
+        """
         card = getattr(self, 'llm_card', None)
         if card is None:
             return
@@ -1662,6 +1665,7 @@ class TranslatorStudioApp(QMainWindow):
         if hasattr(self, 'chain_list_widget'):
             state['translator_chain'] = self._get_translator_chain_string()
         shown, was_hidden = local_llm.uses_llm(state), card.isHidden()
+        card.set_job(state)
         card.setVisible(shown)
         gpt_config = self.setting_widgets.get('gpt_config')
         if gpt_config is not None and gpt_config.parentWidget() is not None:
