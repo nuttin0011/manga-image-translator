@@ -38,7 +38,9 @@ from app.core.config_loader import ConfigLoader
 from app.core import processing_mode as pm
 from app.core import local_llm
 from app.core import vram
+from app.core import font_sample
 from app.ui.llm_card import LocalLlmCard
+from app.ui.font_sample_dialog import FontSampleDialog
 from app.core.constants import (
     LANGUAGES, TRANSLATOR_GROUPS, TRANSLATOR_CAPABILITIES, LOG_COLORS
 )
@@ -478,6 +480,8 @@ class TranslatorStudioApp(QMainWindow):
             for info in advanced_settings:
                 widget_row = self._create_setting_row(info)
                 layout.addWidget(widget_row)
+            if tab_name == "Render & Output":
+                layout.addWidget(self._create_font_sample_button())
 
         # Special handling for Extra Settings tab (Theme manager, etc.)
         if tab_name == "Extra Settings":
@@ -1606,6 +1610,33 @@ class TranslatorStudioApp(QMainWindow):
         # Update the tooltip
         self._update_translator_tooltip(translator_name)
         self._update_llm_card_visibility()
+
+    def _create_font_sample_button(self) -> QWidget:
+        """The row under Render & Output's advanced settings that opens Font Size Preview."""
+        row = QWidget()
+        row_layout = QHBoxLayout(row)
+        row_layout.setContentsMargins(0, 8, 0, 0)
+        button = QPushButton("Font Size Preview…")
+        button.setToolTip("หน้าตัวอย่างฟอนต์ที่เลือก ขนาดต่าง ๆ บนหน้ากระดาษขนาดที่กรอก บันทึกเป็นรูปได้")
+        button.clicked.connect(lambda _checked=False: self._open_font_sample())
+        hint = QLabel("ดูว่า Font Size แต่ละค่าใหญ่แค่ไหนบนหน้ามังงะ")
+        hint.setStyleSheet("color: #999;")
+        row_layout.addWidget(button)
+        row_layout.addWidget(hint, 1)
+        return row
+
+    def _open_font_sample(self):
+        """Font Size Preview with the job's font, colour, outline and sizes; it remembers the page size."""
+        fonts_dir = os.path.join(self.project_base_dir, "fonts")
+        style = font_sample.style_from_settings(self.current_settings, self.font_map, fonts_dir)
+        dialog = FontSampleDialog(style, getattr(self, 'font_sample_page', font_sample.DEFAULT_PAGE),
+                                  font_sample.sample_text(self.current_settings.get('target_lang')),
+                                  getattr(self, 'last_selected_directory', None) or '', self)
+        try:
+            dialog.exec()
+            self.font_sample_page = dialog.page_size()
+        finally:
+            dialog.deleteLater()  # it holds a full-size page; a child of the window would live as long as the window
 
     def _create_llm_card(self) -> QWidget:
         """The LOCAL LLM card, shown under Translator Model when the job translates with custom_openai."""
@@ -2868,6 +2899,7 @@ class TranslatorStudioApp(QMainWindow):
 
                 # Restore last used directory
                 self.last_selected_directory = settings.get("last_directory")
+                self.font_sample_page = font_sample.valid_page(settings.get("font_sample_page"))
                 print("[INFO] Application state loaded.")
         except Exception as e:
             print(f"[WARNING] Could not load app settings: {e}")
@@ -2880,7 +2912,8 @@ class TranslatorStudioApp(QMainWindow):
         settings = {
             # Convert QByteArray to a JSON-compatible hex string
             "window_geometry": self.saveGeometry().toHex().data().decode('utf-8'),
-            "last_directory": getattr(self, 'last_selected_directory', None)
+            "last_directory": getattr(self, 'last_selected_directory', None),
+            "font_sample_page": list(getattr(self, 'font_sample_page', font_sample.DEFAULT_PAGE)),
         }
         try:
             with open(self.app_settings_path, 'w', encoding='utf-8') as f:
